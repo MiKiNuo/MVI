@@ -4,7 +4,7 @@ using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
 using TUnit.Core;
 namespace MiKiNuo.Mvi.Tests;
 /// <summary>
-/// 表示框架级 MviMediator 的行为测试。
+/// 经组合范围验证中介者请求路由行为。
 /// </summary>
 public sealed class MviMediatorTests
 {
@@ -14,43 +14,51 @@ public sealed class MviMediatorTests
     [Test]
     public async Task SendAsync_Should_RouteToRegisteredHandlerAsync()
     {
-        MviMediator mediator = new();
-        mediator.Register<PingRequest, PongResponse>(new PingHandler());
-        PongResponse response = await mediator.SendAsync<PongResponse>(new PingRequest("hello"));
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint source = scope.CreateEndpoint(Guid.NewGuid());
+        using MviMediatorEndpoint target = scope.CreateEndpoint(Guid.NewGuid());
+        scope.Register<PingRequest, PongResponse>(target.InstanceId, new PingHandler().HandleAsync);
+        scope.Bind<PingRequest>(source.InstanceId, target.InstanceId);
+        PongResponse response = await source.SendAsync<PongResponse>(new PingRequest("hello"));
         await Assert.That(response.Message).IsEqualTo("pong:hello");
     }
     /// <summary>
-    /// 验证委托注册重载可用。
+    /// 验证委托注册可用。
     /// </summary>
     [Test]
     public async Task SendAsync_Should_SupportDelegateRegistrationAsync()
     {
-        MviMediator mediator = new();
-        mediator.Register<PingRequest, PongResponse>(
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint source = scope.CreateEndpoint(Guid.NewGuid());
+        using MviMediatorEndpoint target = scope.CreateEndpoint(Guid.NewGuid());
+        scope.Register<PingRequest, PongResponse>(target.InstanceId,
             (request, _) => ValueTask.FromResult(new PongResponse("direct:" + request.Message)));
-        PongResponse response = await mediator.SendAsync<PongResponse>(new PingRequest("x"));
+        scope.Bind<PingRequest>(source.InstanceId, target.InstanceId);
+        PongResponse response = await source.SendAsync<PongResponse>(new PingRequest("x"));
         await Assert.That(response.Message).IsEqualTo("direct:x");
     }
     /// <summary>
-    /// 验证未注册请求类型抛出路由未找到异常。
+    /// 验证未绑定请求类型抛出路由未找到异常。
     /// </summary>
     [Test]
     public async Task SendAsync_Should_Throw_WhenRouteNotRegisteredAsync()
     {
-        MviMediator mediator = new();
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint source = scope.CreateEndpoint(Guid.NewGuid());
         await Assert.That(async () =>
-            await mediator.SendAsync<PongResponse>(new PingRequest("x")))
+            await source.SendAsync<PongResponse>(new PingRequest("x")))
             .Throws<MviMediatorRouteNotFoundException>();
     }
     /// <summary>
-    /// 验证同一请求类型重复注册立即失败。
+    /// 验证同一目标请求类型重复注册立即失败。
     /// </summary>
     [Test]
     public async Task Register_Should_Throw_WhenRouteDuplicatedAsync()
     {
-        MviMediator mediator = new();
-        mediator.Register<PingRequest, PongResponse>(new PingHandler());
-        await Assert.That(() => mediator.Register<PingRequest, PongResponse>(new PingHandler()))
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint target = scope.CreateEndpoint(Guid.NewGuid());
+        scope.Register<PingRequest, PongResponse>(target.InstanceId, new PingHandler().HandleAsync);
+        await Assert.That(() => scope.Register<PingRequest, PongResponse>(target.InstanceId, new PingHandler().HandleAsync))
             .Throws<InvalidOperationException>();
     }
     /// <summary>

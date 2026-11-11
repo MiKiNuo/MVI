@@ -25,4 +25,21 @@ internal sealed class NoopMediator : IMviMediator
         cancellationToken.ThrowIfCancellationRequested();
         return new ValueTask<TResponse>(default(TResponse)!);
     }
+
+    /// <summary>
+    /// 不投递任何通知，返回空接纳报告。
+    /// </summary>
+    /// <typeparam name="TNotification">通知类型。</typeparam>
+    /// <param name="notification">通知对象（忽略）。</param>
+    /// <param name="cancellationToken">取消标记。</param>
+    /// <returns>空投递报告。</returns>
+    public ValueTask<MviNotificationReport> PublishAsync<TNotification>(
+        TNotification notification,
+        CancellationToken cancellationToken = default)
+        where TNotification : IMviNotification
+    {
+        ArgumentNullException.ThrowIfNull(notification);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new MviNotificationReport(Array.Empty<MviNotificationDelivery>()));
+    }
 }

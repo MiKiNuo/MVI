@@ -109,4 +109,11 @@ internal sealed class ProbeMediator : IMviMediator
         if (request is not NavigateToPageRequest navigation) throw new InvalidOperationException("意外请求。");
         Requests.Add(navigation); return ValueTask.FromResult((TResponse)(object)true);
     }
+    /// <summary>本探针不发布通知，返回空接纳报告。</summary>
+    public ValueTask<MviNotificationReport> PublishAsync<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
+        where TNotification : IMviNotification
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new MviNotificationReport(Array.Empty<MviNotificationDelivery>()));
+    }
 }

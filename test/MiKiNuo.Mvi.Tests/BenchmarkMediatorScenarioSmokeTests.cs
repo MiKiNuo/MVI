@@ -16,7 +16,7 @@ public sealed class BenchmarkMediatorScenarioSmokeTests
     [Test]
     public async Task MediatorScenario_WithSingleRoute_Should_SendToTargetAsync()
     {
-        MediatorScenario scenario = new(1);
+        using MediatorScenario scenario = new(1);
 
         MediatorResponse response = await scenario.SendAsync();
 
@@ -30,7 +30,7 @@ public sealed class BenchmarkMediatorScenarioSmokeTests
     [Test]
     public async Task MediatorScenario_WithAllRoutes_Should_RouteTargetRequestAsync()
     {
-        MediatorScenario scenario = new(SyntheticMediatorRouteCatalog.SyntheticRouteCount);
+        using MediatorScenario scenario = new(SyntheticMediatorRouteCatalog.SyntheticRouteCount);
 
         MediatorResponse response = await scenario.SendAsync();
 
@@ -44,7 +44,7 @@ public sealed class BenchmarkMediatorScenarioSmokeTests
     [Test]
     public async Task MediatorScenario_DirectHandler_Should_BypassMediatorAsync()
     {
-        MediatorScenario scenario = new(1);
+        using MediatorScenario scenario = new(1);
 
         MediatorResponse response = await scenario.SendDirectAsync();
 

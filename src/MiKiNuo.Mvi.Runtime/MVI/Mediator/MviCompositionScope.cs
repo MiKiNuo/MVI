@@ -13,7 +13,7 @@ public sealed class MviCompositionScope : IDisposable
     /// <summary>实例生命周期。</summary>
     private readonly Dictionary<Guid, CancellationTokenSource> _members = new();
     /// <summary>只注册一次后只读的契约路由。</summary>
-    private readonly Dictionary<(Guid Target, Type Request), MviMediator.Route> _routes = new();
+    private readonly Dictionary<(Guid Target, Type Request), Route> _routes = new();
     /// <summary>来源请求的目标绑定。</summary>
     private readonly Dictionary<(Guid Source, Type Request), Guid> _bindings = new();
     /// <summary>已使用的实例标识，关闭后禁止复用。</summary>
@@ -49,7 +49,7 @@ public sealed class MviCompositionScope : IDisposable
         lock (_gate)
         {
             GetMember(target);
-            if (!_routes.TryAdd((target, typeof(TRequest)), MviMediator.CreateRoute(handler)))
+            if (!_routes.TryAdd((target, typeof(TRequest)), CreateRoute(handler)))
                 throw new InvalidOperationException("目标请求处理器重复注册。");
         }
     }
@@ -173,14 +173,14 @@ public sealed class MviCompositionScope : IDisposable
     internal async ValueTask<TResponse> SendAsync<TResponse>(Guid source, IMviRequest<TResponse> request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        MviMediator.Route route;
+        Route route;
         CancellationTokenSource lifetime;
         lock (_gate)
         {
             CancellationTokenSource origin = GetMember(source);
             if (!_bindings.TryGetValue((source, request.GetType()), out Guid target)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
             CancellationTokenSource destination = GetMember(target);
-            if (!_routes.TryGetValue((target, request.GetType()), out MviMediator.Route? found)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
+            if (!_routes.TryGetValue((target, request.GetType()), out Route? found)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
             route = found;
             lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, origin.Token, destination.Token);
         }
@@ -190,7 +190,7 @@ public sealed class MviCompositionScope : IDisposable
         {
             handlerToken = lifetime.Token;
             handlerToken.ThrowIfCancellationRequested();
-            handlerTask = MviMediator.InvokeAsync(route, request, handlerToken).AsTask();
+            handlerTask = InvokeAsync(route, request, handlerToken).AsTask();
         }
         catch
         {
@@ -264,6 +264,60 @@ public sealed class MviCompositionScope : IDisposable
         }
         if (errors.Count != 0) throw new AggregateException("实例取消回调失败。", errors);
     }
+
+    /// <summary>将类型化处理器包装为擦除类型的路由。</summary>
+    /// <typeparam name="TRequest">请求类型。</typeparam>
+    /// <typeparam name="TResponse">响应类型。</typeparam>
+    /// <param name="handler">处理委托。</param>
+    /// <returns>类型擦除的路由。</returns>
+    private static Route CreateRoute<TRequest, TResponse>(
+        Func<TRequest, CancellationToken, ValueTask<TResponse>> handler)
+        where TRequest : notnull, IMviRequest<TResponse>
+    {
+        return new Route(
+            typeof(TResponse),
+            async (request, cancellationToken) =>
+                await handler((TRequest)request, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>调用路由并核验响应类型。</summary>
+    /// <typeparam name="TResponse">响应类型。</typeparam>
+    /// <param name="route">已注册路由。</param>
+    /// <param name="request">请求对象。</param>
+    /// <param name="cancellationToken">取消标记。</param>
+    /// <returns>响应对象。</returns>
+    private static async ValueTask<TResponse> InvokeAsync<TResponse>(
+        Route route,
+        IMviRequest<TResponse> request,
+        CancellationToken cancellationToken)
+    {
+        if (route.ResponseType != typeof(TResponse))
+        {
+            throw new InvalidOperationException(
+                $"中介者路由响应类型不匹配：请求 {request.GetType().FullName} 注册为 {route.ResponseType.FullName}，调用期望 {typeof(TResponse).FullName}。");
+        }
+
+        object? response = await route.Handler(request, cancellationToken).ConfigureAwait(false);
+        if (response is TResponse typedResponse)
+        {
+            return typedResponse;
+        }
+
+        if (response is null && default(TResponse) is null)
+        {
+            return default!;
+        }
+
+        throw new InvalidOperationException(
+            $"中介者处理器返回类型不匹配：请求 {request.GetType().FullName} 期望 {typeof(TResponse).FullName}。");
+    }
+
+    /// <summary>类型擦除的请求路由。</summary>
+    /// <param name="ResponseType">响应类型。</param>
+    /// <param name="Handler">类型擦除的处理委托。</param>
+    private sealed record Route(
+        Type ResponseType,
+        Func<object, CancellationToken, ValueTask<object?>> Handler);
 
     /// <summary>范围拥有的订阅句柄。</summary>
     private sealed class Subscription : IDisposable
