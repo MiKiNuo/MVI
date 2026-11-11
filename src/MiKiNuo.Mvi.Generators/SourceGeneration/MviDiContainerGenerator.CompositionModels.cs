@@ -19,18 +19,21 @@ public sealed partial class MviDiContainerGenerator
             /// </summary>
             /// <param name="name">组合名称（声明类名）。</param>
             /// <param name="typeName">组合句柄类型完整限定名。</param>
+            /// <param name="namespaceName">声明类所在命名空间；全局命名空间为空字符串。</param>
             /// <param name="members">成员实例装配信息集合。</param>
             /// <param name="routes">请求路由接线集合。</param>
             /// <param name="subscriptions">通知订阅接线集合。</param>
             public CompositionInfo(
                 string name,
                 string typeName,
+                string namespaceName,
                 IReadOnlyList<CompositionMemberInfo> members,
                 IReadOnlyList<CompositionRouteInfo> routes,
                 IReadOnlyList<CompositionSubscriptionInfo> subscriptions)
             {
                 Name = name;
                 TypeName = typeName;
+                Namespace = namespaceName;
                 Members = members;
                 Routes = routes;
                 Subscriptions = subscriptions;
@@ -41,6 +44,9 @@ public sealed partial class MviDiContainerGenerator
 
             /// <summary>组合句柄类型完整限定名。</summary>
             public string TypeName { get; }
+
+            /// <summary>声明类所在命名空间；全局命名空间为空字符串。</summary>
+            public string Namespace { get; }
 
             /// <summary>成员实例装配信息集合。</summary>
             public IReadOnlyList<CompositionMemberInfo> Members { get; }

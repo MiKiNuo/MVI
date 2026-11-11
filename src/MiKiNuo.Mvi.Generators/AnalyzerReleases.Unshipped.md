@@ -14,6 +14,7 @@ MVI0023 | MviComposition | Error | 组合内请求契约存在消费方但未找
 MVI0024 | MviComposition | Error | 组合接线方法签名或可见性非法：路由处理器须为 (TRequest, CancellationToken) => ValueTask<TResponse>，接纳器须为 (TNotification) => void，可见性 internal 或 public。
 MVI0025 | MviComposition | Error | 组合声明类必须标记 partial 修饰符，否则源生成器无法 emit 组合句柄。
 MVI0026 | MviComposition | Error | 组合成员不是已发现的 [MviFeature] Reducer（或缺少匹配 ViewModel），已跳过该成员。
+MVI0027 | MviComposition | Error | 组合成员处理器类型无法解析为符号（如嵌套类型），已跳过其路由与订阅接线。
 
 ### Architecture upgrade
 

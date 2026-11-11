@@ -113,6 +113,9 @@ public static class DiagnosticIdCatalog
     /// <summary>组合成员不是已发现的 [MviFeature] Reducer。</summary>
     public const string MviCompositionMemberUnknown = "MVI0026";
 
+    /// <summary>组合成员处理器类型无法解析为符号，路由与订阅接线已跳过。</summary>
+    public const string MviCompositionHandlerUnresolved = "MVI0027";
+
     /// <summary>
     /// 获取全部已发布的诊断 ID 列表。
     /// 列表顺序与诊断类别（ARCH → DOC → CODE → MVI）保持一致，便于人工审查。
@@ -147,6 +150,7 @@ public static class DiagnosticIdCatalog
         MviCompositionHandlerInvalid,
         MviCompositionNotPartial,
         MviCompositionMemberUnknown,
+        MviCompositionHandlerUnresolved,
         MviBindingDeclarationInvalid,
         MviPipelineDeclarationInvalid,
         MviFeatureDeclarationInvalid,

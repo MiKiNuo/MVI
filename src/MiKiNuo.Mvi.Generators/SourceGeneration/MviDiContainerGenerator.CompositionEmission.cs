@@ -116,17 +116,24 @@ public sealed partial class MviDiContainerGenerator
             builder.AppendLine("#nullable enable");
             builder.AppendLine();
 
-            foreach (IGrouping<string, Models.CompositionInfo> group in compositions.GroupBy(
-                composition => composition.TypeName.Substring(0, composition.TypeName.Length - composition.Name.Length - 1)))
+            foreach (IGrouping<string, Models.CompositionInfo> group in compositions.GroupBy(composition => composition.Namespace))
             {
-                builder.Append("namespace ").Append(group.Key.Substring("global::".Length)).AppendLine();
-                builder.AppendLine("{");
+                bool hasNamespace = group.Key.Length > 0;
+                if (hasNamespace)
+                {
+                    builder.Append("namespace ").Append(group.Key).AppendLine();
+                    builder.AppendLine("{");
+                }
+
                 foreach (Models.CompositionInfo composition in group)
                 {
                     EmitCompositionHandle(builder, composition);
                 }
 
-                builder.AppendLine("}");
+                if (hasNamespace)
+                {
+                    builder.AppendLine("}");
+                }
             }
 
             return builder.ToString();

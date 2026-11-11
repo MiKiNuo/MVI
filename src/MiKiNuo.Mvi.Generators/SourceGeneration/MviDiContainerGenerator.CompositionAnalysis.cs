@@ -64,6 +64,12 @@ public sealed partial class MviDiContainerGenerator
             "组合“{0}”的成员“{1}”不是已发现的 [MviFeature] Handler（或缺少匹配 ViewModel），已跳过该成员。",
             "MviComposition", DiagnosticSeverity.Error, true);
 
+        private static readonly DiagnosticDescriptor HandlerUnresolvedRule = new(
+            DiagnosticIdCatalog.MviCompositionHandlerUnresolved,
+            "组合成员处理器类型无法解析",
+            "组合“{0}”的成员处理器“{1}”无法解析为符号，已跳过其路由与订阅接线。",
+            "MviComposition", DiagnosticSeverity.Error, true);
+
         /// <summary>
         /// 收集全部组合装配模型。
         /// </summary>
@@ -179,6 +185,11 @@ public sealed partial class MviDiContainerGenerator
                     member.Feature.Handler.TypeName.Replace("global::", string.Empty));
                 if (dispatcherSymbol is null)
                 {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        HandlerUnresolvedRule,
+                        declaration.Locations.FirstOrDefault(),
+                        declaration.Name,
+                        member.Feature.Handler.TypeName));
                     continue;
                 }
 
@@ -197,6 +208,7 @@ public sealed partial class MviDiContainerGenerator
             return new Models.CompositionInfo(
                 declaration.Name,
                 declaration.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat),
+                declaration.ContainingNamespace.IsGlobalNamespace ? string.Empty : declaration.ContainingNamespace.ToDisplayString(),
                 members,
                 routes,
                 subscriptions);
@@ -315,6 +327,7 @@ public sealed partial class MviDiContainerGenerator
                 SyntaxNode root = reference.GetSyntax(cancellationToken);
                 foreach (InvocationExpressionSyntax invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
+                    // shortcut: 仅按方法名 SendAsync + 首参实现 IMviRequest 识别消费方，包装或改名的调用会漏路由；需精确符号匹配时升级。
                     if (invocation.Expression is not MemberAccessExpressionSyntax access
                         || access.Name.Identifier.Text != "SendAsync"
                         || invocation.ArgumentList.Arguments.Count == 0)
