@@ -9,10 +9,12 @@ public interface IIntentContext<TState> where TState : IMviState
     public TState State { get; }
     /// <summary>通过纯 Reducer 提交一次状态变化。</summary>
     /// <param name="mutation">与本状态匹配的变化。</param>
+    /// <exception cref="InvalidOperationException">处理方法已返回，上下文已失效。</exception>
+    /// <exception cref="ObjectDisposedException">Store 已停止准入。</exception>
     public void Reduce(IMviMutation<TState> mutation);
     /// <summary>在同一临界区内检查业务前提并提交变化，避免检查后再写入的竞态。</summary>
     /// <param name="guard">短小、同步、无副作用的业务前提。</param>
     /// <param name="mutation">前提满足后应用的变化。</param>
-    /// <returns>本次变化是否被提交。</returns>
+    /// <returns>本次变化是否被提交。Store 停止或上下文已结束时返回 false，而非像 <see cref="Reduce"/> 那样抛异常。</returns>
     public bool TryReduce(Func<TState, bool> guard, IMviMutation<TState> mutation);
 }

@@ -156,4 +156,18 @@ public sealed class MviStoreLifetimeTests
         await store.DispatchAsync(new CounterIntent.Increment());
         await Assert.That(store.CurrentState.Count).IsEqualTo(1);
     }
+
+    /// <summary>Errors 订阅者自身抛异常被吞没，不破坏执行容量释放与真正排空。</summary>
+    [Test]
+    public async Task ThrowingErrorObserverDoesNotBreakDrainAsync()
+    {
+        TaskCompletionSource reported = TestCheck.Signal();
+        var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("posted")), capacity: 1);
+        using var subscription = store.Errors.Subscribe(_ => { reported.TrySetResult(); throw new InvalidOperationException("observer"); });
+        await Assert.That(store.TryPost(new CounterIntent.Run())).IsTrue();
+        await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await store.DispatchAsync(new CounterIntent.Increment());
+        await Assert.That(store.CurrentState.Count).IsEqualTo(1);
+        await store.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }

@@ -10,6 +10,7 @@ namespace MiKiNuo.Mvi.Runtime.MVI.Store;
 /// <summary>
 /// 单一 Handler/Mutation 内核：意图经中间件进入 Handler，只有 Reduce 能提交状态。
 /// 锁只覆盖守卫、纯 Reducer 与提交，不跨 await，不在锁内调用状态订阅者。
+/// 所有准入路径（派发与通知）都汇入 ExecuteAsync，由其 finally 统一释放执行容量；新增入口必须沿用此漏斗。
 /// </summary>
 /// <typeparam name="TState">不可变状态。</typeparam>
 /// <typeparam name="TIntent">本组件意图。</typeparam>
@@ -81,6 +82,8 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     /// <param name="intent">已捕获的输入快照。</param>
     /// <param name="cancellationToken">协作式取消标记。</param>
     /// <returns>本次操作的完成任务。</returns>
+    /// <exception cref="MviCapacityExceededException">在途 Handler 已达上限。</exception>
+    /// <exception cref="ObjectDisposedException">Store 已停止准入。</exception>
     public ValueTask DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(intent);
