@@ -11,7 +11,7 @@ namespace MiKiNuo.Mvi.Platforms.Avalonia.Threading;
 public sealed class AvaloniaMviUiDispatcher : IMviUiDispatcher
 {
     /// <summary>
-    /// 将操作投递到 UI 线程。
+    /// 将操作异步投递到 Avalonia UI 线程；入队后立即返回，不等待执行。
     /// </summary>
     /// <param name="action">需要在 UI 线程上执行的操作。</param>
     public void Post(Action action)

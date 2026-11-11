@@ -97,6 +97,26 @@ public sealed class GodotLifecycleRegressionTests
             """);
     }
 
+    /// <summary>未挂载时待执行队列达到上限即显式失败，而非无界静默积压；挂载后仍可排空恢复。</summary>
+    [Test]
+    public void Dispatcher_Should_FailExplicitlyWhenPendingQueueOverflows()
+    {
+        RunScenario("""
+            var dispatcher = new GodotMviUiDispatcher();
+            bool overflowed = false;
+            try
+            {
+                for (int i = 0; i < 5000; i++) dispatcher.Post(() => { });
+            }
+            catch (InvalidOperationException) { overflowed = true; }
+            Require(overflowed, "队列满时必须显式抛出而非无界积压");
+            dispatcher.Attach();
+            dispatcher.Tick();
+            dispatcher.Post(() => { });
+            dispatcher.Tick();
+            """);
+    }
+
     private static void RunScenario(string body)
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

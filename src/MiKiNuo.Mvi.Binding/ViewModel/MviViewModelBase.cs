@@ -28,7 +28,7 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     private TState _state;
     /// <summary>只初始化依赖；生成的派生构造函数在自身初始化后调用 InitializeBindings。</summary>
     /// <param name="store">借用的 Store，不由 ViewModel 释放。</param>
-    /// <param name="uiDispatcher">平台 UI 调度器。</param>
+    /// <param name="uiDispatcher">平台 UI 调度器；为 <c>null</c> 时回退到调用线程同步执行的内联调度器，真实 UI 应用必须显式注入平台调度器。</param>
     protected MviViewModelBase(IMviStore<TState, TIntent> store, IMviUiDispatcher? uiDispatcher = null)
     { Store = store ?? throw new ArgumentNullException(nameof(store)); _state = store.CurrentState; UiDispatcher = uiDispatcher ?? MviInlineUiDispatcher.Instance; }
     /// <summary>获取只读业务状态快照；直接使用 State.X 进行 UI 绑定。</summary>
