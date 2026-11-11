@@ -1,5 +1,6 @@
 namespace MiKiNuo.Mvi.Runtime.MVI.Mediator;
 
+using System.Diagnostics.CodeAnalysis;
 using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
 
 /// <summary>管理组合范围内显式接线的实例通信。</summary>
@@ -168,6 +169,7 @@ public sealed class MviCompositionScope : IDisposable
     /// <param name="request">请求契约。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>业务响应。</returns>
+    [SuppressMessage("Reliability", "CA2000", Justification = "链接 CTS 的所有权转移给处理器完成 continuation，处理器完成后必定释放。")]
     internal async ValueTask<TResponse> SendAsync<TResponse>(Guid source, IMviRequest<TResponse> request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -182,11 +184,31 @@ public sealed class MviCompositionScope : IDisposable
             route = found;
             lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, origin.Token, destination.Token);
         }
-        using (lifetime)
+        Task<TResponse> handlerTask;
+        CancellationToken handlerToken;
+        try
         {
-            lifetime.Token.ThrowIfCancellationRequested();
-            return await MviMediator.InvokeAsync(route, request, lifetime.Token).AsTask().WaitAsync(lifetime.Token).ConfigureAwait(false);
+            handlerToken = lifetime.Token;
+            handlerToken.ThrowIfCancellationRequested();
+            handlerTask = MviMediator.InvokeAsync(route, request, handlerToken).AsTask();
         }
+        catch
+        {
+            lifetime.Dispose();
+            throw;
+        }
+        // CTS 寿命与调用方等待解耦：处理器完成后才释放，迟到异常在此观察。
+        _ = handlerTask.ContinueWith(
+            static (task, state) =>
+            {
+                _ = task.Exception;
+                ((CancellationTokenSource)state!).Dispose();
+            },
+            lifetime,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return await handlerTask.WaitAsync(handlerToken).ConfigureAwait(false);
     }
 
     /// <summary>移除实例和相关接线。</summary>

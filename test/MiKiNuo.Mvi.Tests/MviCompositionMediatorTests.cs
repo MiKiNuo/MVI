@@ -81,6 +81,85 @@ public sealed class MviCompositionMediatorTests
         }
     }
 
+    /// <summary>调用方放弃等待后处理器 token 仍可用，处理器完成后 CTS 才释放。</summary>
+    [Test]
+    public async Task AbandonedWaitKeepsHandlerTokenAliveUntilCompletionAsync()
+    {
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint source = scope.CreateEndpoint(Guid.NewGuid());
+        using MviMediatorEndpoint target = scope.CreateEndpoint(Guid.NewGuid());
+        using CancellationTokenSource cancellation = new();
+        TaskCompletionSource<string> gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observed = default;
+        scope.Register<Query, string>(target.InstanceId, async (_, token) =>
+        {
+            observed = token;
+            entered.TrySetResult(true);
+            return await gate.Task.ConfigureAwait(false);
+        });
+        scope.Bind<Query>(source.InstanceId, target.InstanceId);
+        Task<string> pending = source.SendAsync(new Query(), cancellation.Token).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cancellation.Cancel();
+        await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(2))).Throws<OperationCanceledException>();
+        _ = observed.WaitHandle;
+        gate.TrySetResult("迟到结果");
+        bool disposed = false;
+        for (int attempt = 0; attempt < 100 && !disposed; attempt++)
+        {
+            try
+            {
+                _ = observed.WaitHandle;
+                await Task.Delay(10);
+            }
+            catch (ObjectDisposedException)
+            {
+                disposed = true;
+            }
+        }
+        await Assert.That(disposed).IsTrue();
+    }
+
+    /// <summary>处理器迟到异常必须被观察，不得成为未观察任务异常。</summary>
+    [Test]
+    public async Task LateHandlerExceptionIsObservedAsync()
+    {
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint source = scope.CreateEndpoint(Guid.NewGuid());
+        using MviMediatorEndpoint target = scope.CreateEndpoint(Guid.NewGuid());
+        using CancellationTokenSource cancellation = new();
+        TaskCompletionSource<string> gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        scope.Register<Query, string>(target.InstanceId, async (_, _) =>
+        {
+            entered.TrySetResult(true);
+            await gate.Task.ConfigureAwait(false);
+            throw new InvalidOperationException("迟到异常");
+        });
+        scope.Bind<Query>(source.InstanceId, target.InstanceId);
+        Task<string> pending = source.SendAsync(new Query(), cancellation.Token).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cancellation.Cancel();
+        await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(2))).Throws<OperationCanceledException>();
+        bool unobserved = false;
+        EventHandler<UnobservedTaskExceptionEventArgs> observer = (_, e) => { unobserved = true; e.SetObserved(); };
+        TaskScheduler.UnobservedTaskException += observer;
+        try
+        {
+            gate.TrySetResult("触发迟到异常");
+            await Task.Delay(100);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            await Assert.That(unobserved).IsFalse();
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= observer;
+        }
+    }
+
     /// <summary>通知只投递本范围非自身订阅者并隔离接纳失败。</summary>
     [Test]
     public async Task NotificationsAreScopedAndIsolateFailuresAsync()
