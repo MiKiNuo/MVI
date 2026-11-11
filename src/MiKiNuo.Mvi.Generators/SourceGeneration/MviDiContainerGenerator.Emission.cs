@@ -16,22 +16,6 @@ public sealed partial class MviDiContainerGenerator
     internal static partial class Emission
     {
         /// <summary>
-        /// 生成 DI 容器源码。
-        /// </summary>
-        /// <param name="assemblyName">目标程序集名称（用作容器命名空间）。</param>
-        /// <param name="services">分析得到的 DI 服务信息。</param>
-        /// <returns>生成的 C# 源码。</returns>
-        public static string GenerateContainerSource(
-            string assemblyName,
-            IReadOnlyList<Models.DiServiceInfo> services)
-        {
-            return GenerateContainerSource(
-                assemblyName,
-                services,
-                System.Array.Empty<Models.MviFeatureInfo>());
-        }
-
-        /// <summary>
         /// 生成文件头：using、namespace、类声明与字段。
         /// </summary>
         private static void EmitFileHeader(

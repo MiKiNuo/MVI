@@ -17,25 +17,6 @@ public sealed partial class MviDiContainerGenerator
             "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.IMviMediator";
 
         /// <summary>
-        /// 生成支持 Feature 装配的 DI 容器源码。
-        /// </summary>
-        /// <param name="assemblyName">目标程序集名称。</param>
-        /// <param name="services">DI 服务信息集合。</param>
-        /// <param name="features">Feature 装配模型集合。</param>
-        /// <returns>生成的 C# 源码。</returns>
-        public static string GenerateContainerSource(
-            string assemblyName,
-            IReadOnlyList<Models.DiServiceInfo> services,
-            IReadOnlyList<Models.MviFeatureInfo> features)
-        {
-            return GenerateContainerSource(
-                assemblyName,
-                services,
-                features,
-                System.Array.Empty<Models.CompositionInfo>());
-        }
-
-        /// <summary>
         /// 生成支持 Feature 与组合装配的 DI 容器源码。
         /// </summary>
         /// <param name="assemblyName">目标程序集名称。</param>

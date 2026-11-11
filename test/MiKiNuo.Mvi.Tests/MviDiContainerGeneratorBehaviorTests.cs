@@ -27,48 +27,6 @@ public sealed class MviDiContainerGeneratorBehaviorTests
     }
 
     /// <summary>
-    /// 验证生成的 Resolve 泛型方法可成功编译。
-    /// </summary>
-    [Test]
-    public async Task Generate_Should_ProduceCompilableResolveMethodAsync()
-    {
-        (GeneratorDriverRunResult runResult, bool emitSuccess) =
-            GeneratorTestHost.RunGeneratorAndCompile<MviDiContainerGenerator>(
-                ServiceSource, GeneratorTestHost.FrameworkReferences);
-
-        await Assert.That(emitSuccess).IsTrue();
-        await Assert.That(runResult.GeneratedTrees.Length).IsEqualTo(1);
-    }
-
-    /// <summary>
-    /// 验证生成的服务类型注册可成功编译。
-    /// </summary>
-    [Test]
-    public async Task Generate_Should_ProduceCompilableServiceRegistrationAsync()
-    {
-        (GeneratorDriverRunResult runResult, bool emitSuccess) =
-            GeneratorTestHost.RunGeneratorAndCompile<MviDiContainerGenerator>(
-                ServiceSource, GeneratorTestHost.FrameworkReferences);
-
-        await Assert.That(emitSuccess).IsTrue();
-        await Assert.That(runResult.GeneratedTrees.Length).IsEqualTo(1);
-    }
-
-    /// <summary>
-    /// 验证生成的 CreateWith 方法可成功编译。
-    /// </summary>
-    [Test]
-    public async Task Generate_Should_ProduceCompilableCreateWithMethodAsync()
-    {
-        (GeneratorDriverRunResult runResult, bool emitSuccess) =
-            GeneratorTestHost.RunGeneratorAndCompile<MviDiContainerGenerator>(
-                ServiceSource, GeneratorTestHost.FrameworkReferences);
-
-        await Assert.That(emitSuccess).IsTrue();
-        await Assert.That(runResult.GeneratedTrees.Length).IsEqualTo(1);
-    }
-
-    /// <summary>
     /// 验证 CreateWith 零参分支对带构造参的服务按参数类型名渲染 this.Resolve 表达式（发射端职责）。
     /// </summary>
     [Test]

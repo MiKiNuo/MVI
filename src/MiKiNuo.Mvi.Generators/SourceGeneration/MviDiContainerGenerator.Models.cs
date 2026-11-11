@@ -66,15 +66,6 @@ public sealed partial class MviDiContainerGenerator
             /// <summary>构造参数类型完整限定名集合（按构造函数参数顺序）。</summary>
             public IReadOnlyList<string> ConstructorParameterTypeNames { get; }
 
-            /// <summary>
-            /// 根据服务类型末段名生成可作为实例字段的私有字段名（带下划线前缀）。
-            /// </summary>
-            public string GetFieldName()
-            {
-                string name = ServiceTypeName.Split('.').Last();
-                return "_" + char.ToLowerInvariant(name[0]) + name.Substring(1);
-            }
-
             /// <summary>按值比较两个服务信息（含构造参数类型序列）。</summary>
             /// <param name="other">另一个服务信息。</param>
             /// <returns>全部字段相等时为真。</returns>
