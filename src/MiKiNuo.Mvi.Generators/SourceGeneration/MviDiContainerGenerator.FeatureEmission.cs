@@ -101,7 +101,7 @@ public sealed partial class MviDiContainerGenerator
             {
                 builder.Append("        new(typeof(").Append(service.ServiceTypeName).Append("), typeof(")
                     .Append(service.ImplementationTypeName).Append("), ServiceLifetime.")
-                    .Append(service.Lifetime.ToServiceLifetimeName()).AppendLine("),");
+                    .Append(service.Lifetime.ToString()).AppendLine("),");
             }
 
             builder.AppendLine("    };");

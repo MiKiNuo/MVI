@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
+using MiKiNuo.Mvi.Abstractions.DI;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
 
@@ -36,7 +37,7 @@ public sealed partial class MviDiContainerGenerator
                 string assemblyName,
                 string serviceTypeName,
                 string implementationTypeName,
-                GeneratedLifetime lifetime,
+                ServiceLifetime lifetime,
                 string? @namespace,
                 IReadOnlyList<string> constructorParameterTypeNames)
             {
@@ -61,7 +62,7 @@ public sealed partial class MviDiContainerGenerator
             public string? Namespace { get; }
 
             /// <summary>生命周期。</summary>
-            public GeneratedLifetime Lifetime { get; }
+            public ServiceLifetime Lifetime { get; }
 
             /// <summary>构造参数类型完整限定名集合（按构造函数参数顺序）。</summary>
             public IReadOnlyList<string> ConstructorParameterTypeNames { get; }
@@ -103,46 +104,5 @@ public sealed partial class MviDiContainerGenerator
                 return hash;
             }
         }
-
-        /// <summary>
-        /// 镜像 Domain 层 <c>ServiceLifetime</c> 枚举的本地副本。
-        /// Infrastructure 是 Analyzer/SourceGenerator 源，运行时不应引用 Domain 程序集，
-        /// 因此在此处单独定义并显式映射到生成代码中的 <c>ServiceLifetime.X</c>。
-        /// </summary>
-        internal enum GeneratedLifetime
-        {
-            /// <summary>单例生命周期。</summary>
-            Singleton = 0,
-
-            /// <summary>作用域生命周期。</summary>
-            Scoped = 1,
-
-            /// <summary>瞬态生命周期。</summary>
-            Transient = 2,
-        }
-
-    }
-}
-
-/// <summary>
-/// 为 <see cref="MviDiContainerGenerator.Models.GeneratedLifetime"/> 提供到 <c>ServiceLifetime</c> 枚举名的显式映射扩展。
-/// 名称必须与 Domain 层 <c>ServiceLifetime</c> 枚举成员保持完全一致。
-/// </summary>
-internal static class GeneratedLifetimeExtensions
-{
-    /// <summary>
-    /// 将 <see cref="MviDiContainerGenerator.Models.GeneratedLifetime"/> 映射为生成代码中 <c>ServiceLifetime</c> 枚举的成员名。
-    /// </summary>
-    /// <param name="lifetime">生成器内部生命周期枚举。</param>
-    /// <returns><c>ServiceLifetime</c> 枚举成员名。</returns>
-    public static string ToServiceLifetimeName(this MviDiContainerGenerator.Models.GeneratedLifetime lifetime)
-    {
-        return lifetime switch
-        {
-            MviDiContainerGenerator.Models.GeneratedLifetime.Singleton => "Singleton",
-            MviDiContainerGenerator.Models.GeneratedLifetime.Scoped => "Scoped",
-            MviDiContainerGenerator.Models.GeneratedLifetime.Transient => "Transient",
-            _ => "Singleton",
-        };
     }
 }

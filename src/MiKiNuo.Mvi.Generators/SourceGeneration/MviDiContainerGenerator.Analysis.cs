@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using MiKiNuo.Mvi.Abstractions.DI;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
 
@@ -30,19 +31,13 @@ public sealed partial class MviDiContainerGenerator
 
             string serviceTypeName = classSymbol.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat);
             string implementationTypeName = classSymbol.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat);
-            Models.GeneratedLifetime lifetime = Models.GeneratedLifetime.Singleton;
+            ServiceLifetime lifetime = ServiceLifetime.Singleton;
             string? @namespace = classSymbol.ContainingNamespace?.ToDisplayString();
 
             if (attr.ConstructorArguments.Length > 0
                 && attr.ConstructorArguments[0].Value is int lifetimeValue)
             {
-                lifetime = lifetimeValue switch
-                {
-                    0 => Models.GeneratedLifetime.Singleton,
-                    1 => Models.GeneratedLifetime.Scoped,
-                    2 => Models.GeneratedLifetime.Transient,
-                    _ => Models.GeneratedLifetime.Singleton,
-                };
+                lifetime = (ServiceLifetime)lifetimeValue;
             }
 
             foreach (KeyValuePair<string, TypedConstant> namedArgument in attr.NamedArguments)

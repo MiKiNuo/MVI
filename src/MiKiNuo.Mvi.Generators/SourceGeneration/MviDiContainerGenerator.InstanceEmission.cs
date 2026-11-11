@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using MiKiNuo.Mvi.Abstractions.DI;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
 
@@ -114,7 +115,7 @@ public sealed partial class MviDiContainerGenerator
             builder.AppendLine("    private static readonly HashSet<Type> _instanceCapturingSingletons = new() {");
             foreach (Models.DiServiceInfo service in services)
             {
-                if (service.Lifetime == Models.GeneratedLifetime.Singleton && CapturesInstance(service.ServiceTypeName, ownedTypes, serviceMap, new HashSet<string>(System.StringComparer.Ordinal)))
+                if (service.Lifetime == ServiceLifetime.Singleton && CapturesInstance(service.ServiceTypeName, ownedTypes, serviceMap, new HashSet<string>(System.StringComparer.Ordinal)))
                     builder.AppendLine("        typeof(" + service.ServiceTypeName + "),");
             }
             builder.AppendLine("    };");
@@ -181,7 +182,7 @@ public sealed partial class MviDiContainerGenerator
             type = type.TrimEnd('?');
             if (owned.Contains(type)) return true;
             if (!visited.Add(type) || !services.TryGetValue(type, out Models.DiServiceInfo? service)) return false;
-            return service.Lifetime == Models.GeneratedLifetime.Scoped
+            return service.Lifetime == ServiceLifetime.Scoped
                 || service.ConstructorParameterTypeNames.Any(dependency => CapturesInstance(dependency, owned, services, visited));
         }
 

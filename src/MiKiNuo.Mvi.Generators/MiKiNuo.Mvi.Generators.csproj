@@ -9,6 +9,7 @@
     <PackageId>MiKiNuo.Mvi.Generators</PackageId>
     <Description>MiKiNuo MVI 的编译期生成器与契约诊断；不包含运行时程序集。需要支持 Roslyn 5 / C# 14 的编译器。</Description>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <DefineConstants>$(DefineConstants);MVI_GENERATOR_CONTRACT</DefineConstants>
     <!-- 生成器不放入 lib/，符号嵌入 DLL；其余五个运行库生成 .snupkg。 -->
     <DebugType>embedded</DebugType>
     <IncludeSymbols>false</IncludeSymbols>
@@ -16,6 +17,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <!-- 契约单一事实源：与 Abstractions 共享同一份枚举源码，杜绝镜像枚举静默漂移。 -->
+    <Compile Include="..\MiKiNuo.Mvi.Abstractions\DI\ServiceLifetime.cs" Link="Contract\ServiceLifetime.cs" />
     <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
     <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
     <None Update="buildTransitive/MiKiNuo.Mvi.Generators.targets" Pack="true"

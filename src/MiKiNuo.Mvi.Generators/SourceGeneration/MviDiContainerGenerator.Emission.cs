@@ -81,7 +81,7 @@ public sealed partial class MviDiContainerGenerator
             {
                 builder.Append("        new(typeof(").Append(service.ServiceTypeName).Append("), typeof(")
                     .Append(service.ImplementationTypeName).Append("), ServiceLifetime.")
-                    .Append(service.Lifetime.ToServiceLifetimeName()).AppendLine("),");
+                    .Append(service.Lifetime.ToString()).AppendLine("),");
             }
 
             builder.AppendLine("    };");
@@ -180,7 +180,7 @@ public sealed partial class MviDiContainerGenerator
             foreach (Models.DiServiceInfo service in services)
             {
                 builder.Append("        factories.TryAdd(typeof(").Append(service.ServiceTypeName)
-                    .Append("), (ServiceLifetime.").Append(service.Lifetime.ToServiceLifetimeName())
+                    .Append("), (ServiceLifetime.").Append(service.Lifetime.ToString())
                     .Append(", static receiver => new ").Append(service.ImplementationTypeName).Append('(');
                 builder.Append(BuildResolveArguments(service, "receiver"));
                 builder.AppendLine(")));");
