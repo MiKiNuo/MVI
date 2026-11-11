@@ -3,6 +3,7 @@ using global::Godot;
 using MiKiNuo.Mvi.Runtime.DI;
 using MiKiNuo.Mvi.Binding.Command;
 using MiKiNuo.Mvi.Binding.Disposables;
+using MiKiNuo.Mvi.Binding.Views;
 
 namespace MiKiNuo.Mvi.Platforms.Godot.Binding;
 
@@ -44,19 +45,13 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
         Unbind();
         ViewModel = viewModel;
         _resolver = resolver;
-        MviDisposableBag? bindingBag = new();
         try
         {
-            OnBind(viewModel, bindingBag);
-            OnBindSlots(viewModel, bindingBag, resolver);
-            _bindingBag = bindingBag;
-            bindingBag = null;
+            _bindingBag = MviViewBinding.Install(bag => { OnBind(viewModel, bag); OnBindSlots(viewModel, bag, resolver); });
         }
-        catch (Exception failure)
+        catch
         {
             ViewModel = null; _resolver = null; _bindingBag = null;
-            try { bindingBag?.Dispose(); }
-            catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
             throw;
         }
     }
@@ -102,7 +97,8 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
     /// <para>
     /// 子类 <c>override</c> 本方法，通过 <c>ToEventSource().EventName</c> 获取
     /// <see cref="MiKiNuo.Mvi.Binding.EventBinding.IEventSource{TEvent}"/>，
-    /// 调用 <see cref="MiKiNuo.Mvi.Binding.Binding.EventBindingExtensions.BindTo{TEvent}"/> 把事件映射为 Intent 并注册到 <paramref name="bindings"/>。
+    /// 用 <see cref="MiKiNuo.Mvi.Binding.EventBinding.EventBinding{TEvent}"/> 把事件映射为 Intent，
+    /// 经 <c>Attach(dispatcher)</c> 取得订阅后注册到 <paramref name="bindings"/>。
     /// 基类提供空实现；不依赖事件绑定的 View 得到零成本默认行为。
     /// </para>
     /// </summary>
@@ -207,8 +203,7 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
             handler => button.Pressed -= handler,
             command,
             bindings,
-            CreateParameter,
-            button.Name);
+            CreateParameter);
 
         command.CanExecuteChanged += CanExecuteChanged;
         bindings.Add(() =>
@@ -227,14 +222,12 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
     /// <param name="command">目标 MVI 命令。</param>
     /// <param name="bindings">绑定生命周期集合。</param>
     /// <param name="payloadFactory">命令载荷工厂。</param>
-    /// <param name="sourceName">事件来源名称。</param>
     protected static void BindEvent(
         Action<Action> subscribe,
         Action<Action> unsubscribe,
         IMviCommand command,
         MviDisposableBag bindings,
-        Func<object?>? payloadFactory = null,
-        string? sourceName = null)
+        Func<object?>? payloadFactory = null)
     {
         ArgumentNullException.ThrowIfNull(subscribe);
         ArgumentNullException.ThrowIfNull(unsubscribe);
@@ -263,14 +256,12 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
     /// <param name="command">目标 MVI 命令。</param>
     /// <param name="bindings">绑定生命周期集合。</param>
     /// <param name="payloadFactory">命令载荷工厂。</param>
-    /// <param name="sourceName">事件来源名称。</param>
     protected static void BindEvent<TEventArgs>(
         Action<Action<TEventArgs>> subscribe,
         Action<Action<TEventArgs>> unsubscribe,
         IMviCommand command,
         MviDisposableBag bindings,
-        Func<TEventArgs, object?> payloadFactory,
-        string? sourceName = null)
+        Func<TEventArgs, object?> payloadFactory)
     {
         ArgumentNullException.ThrowIfNull(subscribe);
         ArgumentNullException.ThrowIfNull(unsubscribe);
@@ -302,15 +293,13 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
     /// <param name="command">目标 MVI 命令。</param>
     /// <param name="bindings">绑定生命周期集合。</param>
     /// <param name="payloadFactory">命令载荷工厂。</param>
-    /// <param name="sourceName">事件来源名称。</param>
     protected static void BindEvent<TEventArgs, TDelegate>(
         Action<TDelegate> subscribe,
         Action<TDelegate> unsubscribe,
         Func<Action<TEventArgs>, TDelegate> createHandler,
         IMviCommand command,
         MviDisposableBag bindings,
-        Func<TEventArgs, object?> payloadFactory,
-        string? sourceName = null)
+        Func<TEventArgs, object?> payloadFactory)
         where TDelegate : Delegate
     {
         ArgumentNullException.ThrowIfNull(subscribe);

@@ -17,8 +17,8 @@ public interface IMviGodotBindable<TViewModel>
     /// <summary>
     /// 绑定 ViewModel 与子组件解析容器。
     /// <para>
-    /// 1-arg 重载 <b>不</b>触发 <c>OnBindSlots</c> 槽位绑定钩子（缺解析器）；
-    /// 拥有 [MviSlot] 字段的 View 必须由父 View / 组合根通过本 2-arg 重载传入解析器。
+    /// 绑定会触发 <c>OnBindSlots</c> 槽位绑定钩子；拥有 [MviSlot] 字段的 View
+    /// 必须由父 View / 组合根通过本方法传入解析器，子组件才能被解析与安装。
     /// </para>
     /// </summary>
     /// <param name="viewModel">需要绑定的 ViewModel。</param>

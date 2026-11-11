@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using MiKiNuo.Mvi.Binding.Disposables;
+using MiKiNuo.Mvi.Binding.Views;
 using MiKiNuo.Mvi.Runtime.DI;
 namespace MiKiNuo.Mvi.Platforms.Avalonia.Views;
 /// <summary>共享的非继承式 View 绑定控制器；解绑失败也不会留下模型与解析器混合状态。</summary>
@@ -42,14 +43,9 @@ public sealed class AvaloniaViewBinding<TViewModel> : IDisposable where TViewMod
     private void Install()
     {
         if (_bindings is not null || _model is null || _resolver is null) return;
-        var pending = new MviDisposableBag();
-        try { _install(_model, pending, _resolver); _bindings = pending; }
-        catch (Exception failure)
-        {
-            _model = null; _resolver = null; SetDataContext(null);
-            try { pending.Dispose(); } catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
-            throw;
-        }
+        TViewModel model = _model; IMviResolver resolver = _resolver;
+        try { _bindings = MviViewBinding.Install(bag => _install(model, bag, resolver)); }
+        catch { _model = null; _resolver = null; SetDataContext(null); throw; }
     }
     /// <summary>明确解绑，即使清理抛出异常也先清空借用关系；不释放业务对象。</summary>
     public void Unbind()
