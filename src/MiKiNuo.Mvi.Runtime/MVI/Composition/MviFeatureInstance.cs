@@ -1,14 +1,17 @@
+using MiKiNuo.Mvi.Runtime.MVI.Mediator;
+
 namespace MiKiNuo.Mvi.Runtime.MVI.Composition;
 
 /// <summary>拥有一个完整 Feature 的资源与生命周期。</summary>
 public abstract class MviFeatureInstance : IAsyncDisposable
 {
-    /// <summary>仅保护实例树结构，不在锁中等待业务回调。</summary>
+    /// <summary>保护实例树和请求准入，不在锁中执行业务回调。</summary>
     private static readonly object OwnershipGate = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly List<object> _resources;
     private readonly List<Action> _stops;
     private Task? _disposeTask;
+    private MviMediatorEndpoint? _endpoint;
     private MviFeatureInstance? _owner;
 
     /// <summary>创建实例资源所有者。</summary>
@@ -35,6 +38,17 @@ public abstract class MviFeatureInstance : IAsyncDisposable
 
     /// <summary>获取实例是否已开始关闭。</summary>
     public bool IsClosed { get { lock (OwnershipGate) return _disposeTask is not null; } }
+
+    internal void AttachEndpoint(MviMediatorEndpoint endpoint)
+    {
+        lock (OwnershipGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            if (_endpoint is not null) throw new InvalidOperationException("Feature 已接管一个端点。");
+            _ = Lifetime.Register(endpoint.Dispose);
+            _endpoint = endpoint;
+        }
+    }
 
     /// <summary>接管新资源或子实例；关闭后拒收并等待孤儿释放。</summary>
     /// <param name="resource">所有权转交给当前实例的资源。</param>
@@ -110,6 +124,7 @@ public abstract class MviFeatureInstance : IAsyncDisposable
         }
         try { await _lifetime.CancelAsync().ConfigureAwait(false); }
         catch (Exception exception) { failures.Add(exception); }
+        if (_endpoint is not null) await _endpoint.WaitForRequestsAsync().ConfigureAwait(false);
         foreach (MviFeatureInstance child in _resources.OfType<MviFeatureInstance>().Reverse())
         {
             Task closing;

@@ -29,6 +29,8 @@ public sealed partial class MviDiContainerGenerator
             /// <param name="implementationTypeName">实现类型（完整限定名）。</param>
             /// <param name="lifetime">生命周期。</param>
             /// <param name="namespace">类型所在命名空间（用于补全 using）。</param>
+            /// <param name="implementationMetadataName">实现类型的元数据名，用于定位当前编译的注册声明。</param>
+            /// <param name="constructorDependencyTypeNames">忽略可空引用标注的构造依赖类型名。</param>
             /// <param name="constructorParameterTypeNames">
             /// 构造参数类型完整限定名集合；实参表达式由发射端按解析接收方渲染，
             /// 同时供 <c>CreateWith</c> 反射式按参数实例化时做 <c>args[i] is T</c> 模式匹配。
@@ -39,14 +41,18 @@ public sealed partial class MviDiContainerGenerator
                 string implementationTypeName,
                 ServiceLifetime lifetime,
                 string? @namespace,
-                IReadOnlyList<string> constructorParameterTypeNames)
+                string implementationMetadataName,
+                IReadOnlyList<string> constructorParameterTypeNames,
+                IReadOnlyList<string> constructorDependencyTypeNames)
             {
                 AssemblyName = assemblyName;
                 ServiceTypeName = serviceTypeName;
                 ImplementationTypeName = implementationTypeName;
                 Lifetime = lifetime;
                 Namespace = @namespace;
+                ImplementationMetadataName = implementationMetadataName;
                 ConstructorParameterTypeNames = constructorParameterTypeNames;
+                ConstructorDependencyTypeNames = constructorDependencyTypeNames;
             }
 
             /// <summary>目标程序集名称。</summary>
@@ -67,6 +73,12 @@ public sealed partial class MviDiContainerGenerator
             /// <summary>构造参数类型完整限定名集合（按构造函数参数顺序）。</summary>
             public IReadOnlyList<string> ConstructorParameterTypeNames { get; }
 
+            /// <summary>实现类型的元数据名。</summary>
+            public string ImplementationMetadataName { get; }
+
+            /// <summary>用于依赖图匹配的构造参数类型名。</summary>
+            public IReadOnlyList<string> ConstructorDependencyTypeNames { get; }
+
             /// <summary>按值比较两个服务信息（含构造参数类型序列）。</summary>
             /// <param name="other">另一个服务信息。</param>
             /// <returns>全部字段相等时为真。</returns>
@@ -78,7 +90,9 @@ public sealed partial class MviDiContainerGenerator
                     && ImplementationTypeName == other.ImplementationTypeName
                     && Namespace == other.Namespace
                     && Lifetime == other.Lifetime
-                    && ConstructorParameterTypeNames.SequenceEqual(other.ConstructorParameterTypeNames);
+                    && ImplementationMetadataName == other.ImplementationMetadataName
+                    && ConstructorParameterTypeNames.SequenceEqual(other.ConstructorParameterTypeNames)
+                    && ConstructorDependencyTypeNames.SequenceEqual(other.ConstructorDependencyTypeNames);
             }
 
             /// <inheritdoc />
@@ -96,9 +110,15 @@ public sealed partial class MviDiContainerGenerator
                 hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(ImplementationTypeName);
                 hash = (hash * 31) + (Namespace is null ? 0 : StringComparer.Ordinal.GetHashCode(Namespace));
                 hash = (hash * 31) + (int)Lifetime;
+                hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(ImplementationMetadataName);
                 foreach (string parameterTypeName in ConstructorParameterTypeNames)
                 {
                     hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(parameterTypeName);
+                }
+
+                foreach (string dependencyTypeName in ConstructorDependencyTypeNames)
+                {
+                    hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(dependencyTypeName);
                 }
 
                 return hash;

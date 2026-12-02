@@ -64,16 +64,29 @@ public abstract class MviCommandBase : ICommand, IDisposable
     /// <param name="parameter">为了兼容命令契约接收，但不转存参数值。</param>
     protected void RaiseUnhandledException(Exception exception, object? parameter)
     {
-        _ui.Post(() =>
+        try
         {
-            if (Volatile.Read(ref _disposed) != 0 || UnhandledException is not { } handlers) return;
-            CommandExceptionEventArgs error = new(exception, null);
-            foreach (EventHandler<CommandExceptionEventArgs> handler in handlers.GetInvocationList())
+            _ui.Post(() =>
             {
-                try { handler(this, error); }
-                catch (Exception) { }
-            }
-        });
+                if (Volatile.Read(ref _disposed) != 0 || UnhandledException is not { } handlers) return;
+                CommandExceptionEventArgs error = new(exception, null);
+                foreach (EventHandler<CommandExceptionEventArgs> handler in handlers.GetInvocationList())
+                {
+                    try { handler(this, error); }
+                    catch (Exception) { }
+                }
+            });
+        }
+        catch (Exception dispatchFailure)
+        {
+            ReportUiFailure(new AggregateException(exception, dispatchFailure));
+        }
+    }
+
+    private protected static void ReportUiFailure(Exception exception)
+    {
+        try { ObservableSystem.GetUnhandledExceptionHandler()(exception); }
+        catch (Exception) { }
     }
     /// <summary>释放后立即拒绝执行，再清理订阅与额外资源。</summary>
     public void Dispose()

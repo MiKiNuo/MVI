@@ -47,7 +47,7 @@ public sealed class MviAsyncCommand : MviCommandBase, IMviAsyncCommand
             return ValueTask.CompletedTask;
         try
         {
-            NotifyCanExecuteChanged();
+            NotifyRunningChanged();
             ValueTask pending = _execute(parameter, cancellationToken);
             if (pending.IsCompletedSuccessfully) { pending.GetAwaiter().GetResult(); Finish(); return ValueTask.CompletedTask; }
             return AwaitExecutionAsync(pending);
@@ -62,5 +62,15 @@ public sealed class MviAsyncCommand : MviCommandBase, IMviAsyncCommand
         catch (OperationCanceledException) { }
         catch (Exception exception) { RaiseUnhandledException(exception, null); }
     }
-    private void Finish() { Interlocked.Exchange(ref _running, 0); NotifyCanExecuteChanged(); }
+    private void Finish()
+    {
+        Interlocked.Exchange(ref _running, 0);
+        NotifyRunningChanged();
+    }
+
+    private void NotifyRunningChanged()
+    {
+        try { NotifyCanExecuteChanged(); }
+        catch (Exception exception) { ReportUiFailure(exception); }
+    }
 }

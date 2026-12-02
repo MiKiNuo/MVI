@@ -48,6 +48,158 @@ public sealed class MviCompositionDiagnosticTests
         await AssertDiagnosticAsync(BuildSource(handler, Composition, extra), "MVI0023");
     }
 
+    /// <summary>同名普通方法不声明中介者路由。</summary>
+    [Test]
+    public async Task UnrelatedSendAsyncDoesNotDeclareAConsumerAsync()
+    {
+        string handler = AddHandlerMethod("""
+            public ValueTask<DemoResponse> Go() => RequestHelper.SendAsync(new DemoRequest());
+            """);
+        const string helper = """
+            public static class RequestHelper
+            {
+                public static ValueTask<DemoResponse> SendAsync(DemoRequest request) => ValueTask.FromResult(new DemoResponse());
+            }
+            """;
+        var (_, errors) = GeneratorTestHost.CompileFramework(BuildSource(handler, Composition, helper));
+
+        await Assert.That(string.Join("\n", errors)).IsEqualTo("");
+    }
+
+    /// <summary>中介者端点调用支持反序的命名实参。</summary>
+    [Test]
+    public async Task MediatorEndpointNamedRequestReportsMissingProviderAsync()
+    {
+        string handler = AddHandlerMethod("""
+            public ValueTask<DemoResponse> Go(MviMediatorEndpoint endpoint, CancellationToken token)
+                => endpoint.SendAsync(cancellationToken: token, request: new DemoRequest());
+            """);
+        await AssertDiagnosticAsync(BuildSource(handler, Composition), "MVI0023");
+    }
+
+    /// <summary>通过具体实现调用时，仅识别实际的中介者接口实现。</summary>
+    [Test]
+    [Arguments("mediator.SendAsync(new DemoRequest())", false)]
+    [Arguments("mediator.SendAsync<DemoResponse>(new DemoRequest())", true)]
+    public async Task ConcreteMediatorRecognizesOnlyInterfaceImplementationAsync(string call, bool requiresRoute)
+    {
+        string handler = AddHandlerMethod($"public ValueTask<DemoResponse> Go(CustomMediator mediator) => {call};");
+        const string extra = """
+            public sealed class CustomMediator : IMviMediator
+            {
+                public ValueTask<DemoResponse> SendAsync(DemoRequest request) => ValueTask.FromResult(new DemoResponse());
+                public ValueTask<TResponse> SendAsync<TResponse>(IMviRequest<TResponse> request, CancellationToken token = default)
+                    => throw new System.NotSupportedException();
+                public ValueTask<MviNotificationReport> PublishAsync<TNotification>(TNotification notification, CancellationToken token = default)
+                    where TNotification : IMviNotification => throw new System.NotSupportedException();
+            }
+            """;
+        var (_, errors) = GeneratorTestHost.CompileFramework(BuildSource(handler, Composition, extra));
+
+        await Assert.That(errors.Any(diagnostic => diagnostic.Id == "MVI0023")).IsEqualTo(requiresRoute);
+        await Assert.That(string.Join("\n", errors.Where(diagnostic => diagnostic.Id != "MVI0023"))).IsEqualTo("");
+    }
+
+    /// <summary>通过声明补充不可从 Handler 方法体识别的辅助方法调用。</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DirectAndDeclaredConsumptionBindToProviderAsync(bool useHelper)
+    {
+        const string handler = """
+            [MviFeature]
+            [MviConsumesRequest(typeof(DemoRequest))]
+            [MviConsumesRequest(typeof(DemoRequest))]
+            public sealed partial class DemoHandler(IMviMediator mediator) : MviIntentHandler<DemoState, DemoIntent>
+            {
+                [MviHandle(typeof(DemoIntent.Go))]
+                private async ValueTask HandleAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken token)
+                {
+                    await RequestHelper.SendAsync(mediator, token);
+                    context.Reduce(new DemoMutation.Step());
+                }
+            }
+            """;
+        const string extra = """
+            public static class RequestHelper
+            {
+                public static ValueTask<DemoResponse> SendAsync(IMviMediator mediator, CancellationToken token)
+                    => mediator.SendAsync(new DemoRequest(), token);
+            }
+            public sealed record ProviderState : IMviState { public static ProviderState Initial { get; } = new(); }
+            public sealed record ProviderIntent : IMviIntent;
+            public sealed record ProviderMutation : IMviMutation<ProviderState>;
+            public sealed partial class ProviderReducer : MviReducerBase<ProviderState>
+            {
+                [MviReduce(typeof(ProviderMutation))]
+                private static ProviderState Step(ProviderState state, ProviderMutation mutation) => state;
+            }
+            public sealed partial class ProviderViewModel : MviViewModelBase<ProviderState, ProviderIntent> { }
+            [MviFeature]
+            public sealed partial class ProviderHandler : MviIntentHandler<ProviderState, ProviderIntent>
+            {
+                [MviHandle(typeof(ProviderIntent))]
+                private static ValueTask IgnoreAsync(ProviderIntent intent, IIntentContext<ProviderState> context, CancellationToken token)
+                    => ValueTask.CompletedTask;
+                [MviRouteHandler(typeof(DemoRequest))]
+                public ValueTask<DemoResponse> RouteAsync(DemoRequest request, CancellationToken token) => ValueTask.FromResult(new DemoResponse());
+            }
+            """;
+        string consumer = useHelper ? handler : handler
+            .Replace("[MviConsumesRequest(typeof(DemoRequest))]", "")
+            .Replace("RequestHelper.SendAsync(mediator, token)", "mediator.SendAsync(new DemoRequest(), token)");
+        string source = BuildSource(consumer, Composition.Replace("typeof(DemoHandler)", "typeof(DemoHandler), typeof(ProviderHandler)"), extra)
+            .Replace("record DemoState :", "record DemoState(int Count = 0) :")
+            .Replace("Apply(DemoState state, DemoMutation.Step change) => state;", "Apply(DemoState state, DemoMutation.Step change) => state with { Count = state.Count + 1 };");
+        source += """
+            public static class InstanceProbe
+            {
+                public static async Task<bool> Run()
+                {
+                    var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
+                    await using var composition = await container.CreateDemoCompositionAsync();
+                    await composition.Demo.ViewModel.GetIntentDispatcher().DispatchAsync(new TestApp.DemoIntent.Go());
+                    return composition.Demo.ViewModel.State.Count == 1;
+                }
+            }
+            """;
+        await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
+    }
+
+    /// <summary>显式声明必须使用具体请求契约类型。</summary>
+    [Test]
+    [Arguments("string")]
+    [Arguments("IMviRequest<DemoResponse>")]
+    [Arguments("GenericRequest<>")]
+    public async Task InvalidConsumptionDeclarationReportsDiagnosticAsync(string type)
+    {
+        string handler = $"[MviConsumesRequest(typeof({type}))]\n" + BaseHandler;
+        await AssertDiagnosticAsync(BuildSource(handler, Composition, GenericRequest), "MVI0028");
+    }
+
+    /// <summary>接口类型实参的实际请求类型须显式声明。</summary>
+    [Test]
+    [Arguments("IMviRequest<DemoResponse>")]
+    [Arguments("GenericRequest<T>")]
+    public async Task UnknownRequestTypeRequiresExplicitContractAsync(string requestType)
+    {
+        string handler = AddHandlerMethod($"""
+            public ValueTask<DemoResponse> Go<T>(IMviMediator mediator, {requestType} request)
+                => mediator.SendAsync(request);
+            """);
+        await AssertDiagnosticAsync(BuildSource(handler, Composition, GenericRequest), "MVI0030");
+    }
+
+    /// <summary>Feature 实例组件不能注入容器单例。</summary>
+    [Test]
+    public async Task SingletonCapturingFeatureDependencyReportsDiagnosticAsync()
+    {
+        const string extra = """
+            [DiService] public sealed class Consumer(DemoHandler handler) { public DemoHandler Handler { get; } = handler; }
+            """;
+        await AssertDiagnosticAsync(BuildSource(BaseHandler, Composition, extra), "MVI0029");
+    }
+
     /// <summary>路由处理器签名非法时报告 MVI0024。</summary>
     [Test]
     public async Task InvalidRouteHandlerSignature_Report_MVI0024_Async()
@@ -119,6 +271,7 @@ public sealed class MviCompositionDiagnosticTests
             using MiKiNuo.Mvi.Abstractions.DI;
             using MiKiNuo.Mvi.Abstractions.MVI.Intent;
             using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
+            using MiKiNuo.Mvi.Abstractions.MVI.Reducer;
             using MiKiNuo.Mvi.Abstractions.MVI.State;
             using MiKiNuo.Mvi.Binding.ViewModel;
             using MiKiNuo.Mvi.Runtime.MVI.Intent;
@@ -158,6 +311,8 @@ public sealed class MviCompositionDiagnosticTests
         await Assert.That(handles).Contains("namespace TestApp.Sub");
     }
 
+    private const string GenericRequest = "public sealed record GenericRequest<T> : IMviRequest<DemoResponse>;";
+
     private const string BaseHandler = """
         [MviFeature]
         public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
@@ -171,6 +326,8 @@ public sealed class MviCompositionDiagnosticTests
         [MviComposition(typeof(DemoHandler))]
         public sealed partial class DemoComposition { }
         """;
+
+    private static string AddHandlerMethod(string method) => BaseHandler.Insert(BaseHandler.LastIndexOf('}'), method);
 
     private static async Task AssertDiagnosticAsync(string source, string id)
     {
@@ -186,6 +343,7 @@ public sealed class MviCompositionDiagnosticTests
         using MiKiNuo.Mvi.Abstractions.MVI.Intent;
         using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
         using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
+        using MiKiNuo.Mvi.Abstractions.MVI.Reducer;
         using MiKiNuo.Mvi.Abstractions.MVI.State;
         using MiKiNuo.Mvi.Binding.ViewModel;
         using MiKiNuo.Mvi.Runtime.MVI.Intent;

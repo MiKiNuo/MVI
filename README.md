@@ -54,6 +54,7 @@ View ← ViewModel ← States ← State ← Store + Reducer
 ### 并发、取消和释放
 
 - Handler 可以并发执行；Reducer 提交在 Store 锁内串行完成。不能假设 Intent 的完成顺序等于派发顺序。
+- 每层 Middleware 可以短路，或在本层执行期间调用一次 `nextStep()`。本层结束后再调用会被拒绝。Store 会等待已启动的续步退出，再释放派发名额。如果用 `AsTask()` 转换续步，中间件须等待或返回转换后的任务以观察失败。
 - `TryReduce(guard, mutation)` 在同一个锁内判断当前状态并提交，适用于忙碌保护等原子检查。不要先读取 `context.State` 再假定后续提交仍基于同一版本。
 - 锁不会跨越异步等待或观察者回调；状态按提交顺序发布，重入派发不会打乱该发布顺序。
 - `DispatchAsync` 等待该 Handler 的完整工作，执行容量满时立即拒绝。`TryPost` 仅报告有界队列是否接纳；已接纳通知等待执行容量，不因直接派发暂时占满容量而被丢弃，业务失败通过 `Errors` 观察。
@@ -67,6 +68,8 @@ View ← ViewModel ← States ← State ← Store + Reducer
 `DispatchFailed` 在派发失败的执行线程通知，事件参数只保留 `Exception` 和 `IntentType`，不再保留原始 `Intent`；使用旧事件参数的调用方需迁移到类型标识。正常取消不触发失败事件，显式异步调用仍保留取消。`Command.UnhandledException` 仍在 UI 上通知且不保存参数；两种错误事件都隔离观察者异常，避免遮蔽原始故障。`Exception.Message`、`Data` 和内部异常不保证脱敏，不能直接视为安全日志内容。
 
 同一 command 尚未执行的 `CanExecuteChanged` 投递会合并，回调读取当时的可执行状态；State 发布及完整投影不合并、不跳过。生成的事件 adapter 使用程序集独立的内部命名空间，本程序集自动导入，继续使用 `control.ToEventSource().EventName`，不要依赖生成类型的完整名称。
+
+命令启动或结束时，`CanExecuteChanged` 投递失败会交给 R3 全局异常处理器。`ExecuteAsync` 仍返回业务执行的成功、原始异常或取消。平台 `Execute` 报告业务异常时，如果 `UnhandledException` 也无法投递，R3 会收到包含业务异常和投递异常的 `AggregateException`。
 
 ## 项目结构
 
@@ -141,6 +144,9 @@ public sealed class CounterReducer : IMviReducer<CounterState>
 - `[MviFeature]` 标记 Handler；`[MviComposition(typeof(...Handler), ...)]` 声明组合成员。每个 Feature 实例拥有独立 Handler、Reducer、Store 和 ViewModel。
 - 组合根通过生成的异步工厂创建实例，例如 `Container.CreateAppCompositionAsync()`；见 [SampleCompositionRoot](sample/MiKiNuo.Mvi.Samples.Avalonia/Composition/SampleCompositionRoot.cs)。
 - `MviCompositionScope` 定义通信范围，以实例端点、显式路由和 `IMviMediator` 协调请求。通知接纳成功不等于后续业务完成，不跨范围自动广播。
+- Handler 直接调用 `IMviMediator.SendAsync` 或 `MviMediatorEndpoint.SendAsync` 时，生成器会推导具体请求的消费关系。把发送提取到共享方法，或用接口类型传递请求时，在消费方 Handler 上声明 `[MviConsumesRequest(typeof(NavigateToPageRequest))]`。一个 Handler 可声明多种请求。
+- 生成工厂会把端点交给目标 Feature。关闭目标时，新请求被拒，发送方可及时结束等待。目标的 `DisposeAsync` 会等已接纳的入站 Handler 退出再释放依赖，包括 Handler 的异步 `finally`。路由 Handler 不应等待自身 Feature 的 `DisposeAsync`。
+- 生成器报 `MVI0029` 时，沿诊断中的构造依赖链检查单例捕获的 Scoped 或 Feature 实例依赖。把持有该依赖的对象注册为 Scoped，或只向单例传入所需的数据。纯 DI 容器和带 Feature 的容器使用同一规则。
 - `Own` 建立所有权树；组合的 `DisposeAsync` 负责关闭所拥有实例。跨 Store 的事务或部分失败策略由具体业务定义。
 - View 的绑定释放与业务 Feature 的关闭是两件事；视图离树不等于销毁业务实例。ViewModel 借用 Store，不负责释放它。
 - Avalonia 宿主传入 `AvaloniaMviUiDispatcher`，窗口关闭时等待组合释放，见 [MainWindow](sample/MiKiNuo.Mvi.Samples.Avalonia/MainWindow.axaml.cs)。

@@ -13,9 +13,6 @@ public sealed partial class MviDiContainerGenerator
         private const string UiDispatcherTypeName =
             "global::MiKiNuo.Mvi.Binding.Threading.IMviUiDispatcher";
 
-        private const string MediatorTypeName =
-            "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.IMviMediator";
-
         /// <summary>
         /// 生成支持 Feature 与组合装配的 DI 容器源码。
         /// </summary>
@@ -40,7 +37,7 @@ public sealed partial class MviDiContainerGenerator
             EmitResolveMethods(builder, services, features);
             EmitCreateScope(builder);
             EmitCreateWith(builder, services);
-            EmitInstanceFactories(builder, features, services);
+            EmitInstanceFactories(builder, features);
             EmitCompositionBuilders(builder, compositions);
             EmitScopeClass(builder);
             EmitServiceFactoryReceiverInterface(builder);

@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using MiKiNuo.Mvi.Generators.Diagnostics;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
@@ -28,11 +29,25 @@ public sealed partial class MviDiContainerGenerator
         private const string NotificationAcceptorAttributeName =
             "MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviNotificationAcceptorAttribute";
 
+        private const string ConsumesRequestAttributeName = "MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviConsumesRequestAttribute";
+        private const string MediatorInterfaceMetadataName = "MiKiNuo.Mvi.Runtime.MVI.Mediator.IMviMediator";
         private const string RequestInterfaceMetadataName =
             "MiKiNuo.Mvi.Abstractions.MVI.Mediator.IMviRequest`1";
 
         private const string ValueTaskMetadataName =
             "System.Threading.Tasks.ValueTask<TResult>";
+
+        private static readonly DiagnosticDescriptor ConsumerInvalidRule = new(
+            DiagnosticIdCatalog.MviCompositionConsumerInvalid,
+            "组合消费方声明无效",
+            "Feature Handler“{0}”的 MviConsumesRequest 必须指定实现 IMviRequest<TResponse> 的具体请求类型。",
+            "MviComposition", DiagnosticSeverity.Error, true);
+
+        private static readonly DiagnosticDescriptor RequestTypeUnknownRule = new(
+            DiagnosticIdCatalog.MviCompositionRequestTypeUnknown,
+            "中介者调用的请求类型无法静态确定",
+            "无法确定此 SendAsync 调用的具体请求类型。请在 Feature Handler 上使用 MviConsumesRequest 声明具体契约。",
+            "MviComposition", DiagnosticSeverity.Error, true);
 
         private static readonly DiagnosticDescriptor RouteAmbiguousRule = new(
             DiagnosticIdCatalog.MviCompositionRouteAmbiguous,
@@ -196,7 +211,7 @@ public sealed partial class MviDiContainerGenerator
                 CollectDispatcherDeclarations(member, dispatcherSymbol, routeHandlers, subscriptions, context);
                 if (requestInterface is not null)
                 {
-                    CollectConsumedRequests(member, dispatcherSymbol, compilation, requestInterface, context.CancellationToken, consumers);
+                    CollectConsumedRequests(member, dispatcherSymbol, compilation, requestInterface, context, consumers);
                 }
             }
 
@@ -318,37 +333,132 @@ public sealed partial class MviDiContainerGenerator
             INamedTypeSymbol dispatcherSymbol,
             Compilation compilation,
             INamedTypeSymbol requestInterface,
-            System.Threading.CancellationToken cancellationToken,
+            SourceProductionContext context,
             List<(Models.CompositionMemberInfo Member, INamedTypeSymbol RequestType)> consumers)
         {
+            HashSet<INamedTypeSymbol> consumedTypes = new(SymbolEqualityComparer.Default);
+            foreach (AttributeData attribute in dispatcherSymbol.GetAttributes())
+            {
+                if (attribute.AttributeClass?.ToDisplayString() != ConsumesRequestAttributeName)
+                {
+                    continue;
+                }
+
+                if (attribute.ConstructorArguments.Length == 1
+                    && attribute.ConstructorArguments[0].Value is INamedTypeSymbol requestType
+                    && IsConcreteRequest(requestType, requestInterface))
+                {
+                    AddConsumer(requestType);
+                }
+                else
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        ConsumerInvalidRule,
+                        attribute.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation()
+                            ?? dispatcherSymbol.Locations.FirstOrDefault(),
+                        dispatcherSymbol.Name));
+                }
+            }
+
+            bool hasExplicitConsumers = consumedTypes.Count > 0;
+            IMethodSymbol? mediatorSend = compilation.GetTypeByMetadataName(MediatorInterfaceMetadataName)?
+                .GetMembers("SendAsync").OfType<IMethodSymbol>().FirstOrDefault(method =>
+                    method.Parameters.Length == 2
+                    && method.Parameters[0].Type is INamedTypeSymbol parameterType
+                    && SymbolEqualityComparer.Default.Equals(parameterType.OriginalDefinition, requestInterface));
+            if (mediatorSend is null)
+            {
+                return;
+            }
             foreach (SyntaxReference reference in dispatcherSymbol.DeclaringSyntaxReferences)
             {
                 SemanticModel model = compilation.GetSemanticModel(reference.SyntaxTree);
-                SyntaxNode root = reference.GetSyntax(cancellationToken);
+                SyntaxNode root = reference.GetSyntax(context.CancellationToken);
                 foreach (InvocationExpressionSyntax invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
-                    // shortcut: 仅按方法名 SendAsync + 首参实现 IMviRequest 识别消费方，包装或改名的调用会漏路由；需精确符号匹配时升级。
-                    if (invocation.Expression is not MemberAccessExpressionSyntax access
-                        || access.Name.Identifier.Text != "SendAsync"
-                        || invocation.ArgumentList.Arguments.Count == 0)
+                    if (!IsSendAsyncSyntax(invocation.Expression)
+                        || model.GetOperation(invocation, context.CancellationToken) is not IInvocationOperation call
+                        || !IsMediatorSend(call, mediatorSend))
                     {
                         continue;
                     }
 
-                    TypeInfo argumentType = model.GetTypeInfo(
-                        invocation.ArgumentList.Arguments[0].Expression,
-                        cancellationToken);
-                    if (argumentType.Type is INamedTypeSymbol requestType
-                        && requestType.AllInterfaces.Any(candidate =>
-                            candidate.OriginalDefinition.Equals(requestInterface, SymbolEqualityComparer.Default))
-                        && !consumers.Any(existing =>
-                            ReferenceEquals(existing.Member, member)
-                            && existing.RequestType.Equals(requestType, SymbolEqualityComparer.Default)))
+                    IOperation? request = call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value;
+                    while (request is IConversionOperation { IsImplicit: true } conversion)
                     {
-                        consumers.Add((member, requestType));
+                        request = conversion.Operand;
+                    }
+
+                    if (request?.Type is INamedTypeSymbol requestType && IsConcreteRequest(requestType, requestInterface))
+                    {
+                        AddConsumer(requestType);
+                    }
+                    else if (!hasExplicitConsumers)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(RequestTypeUnknownRule, invocation.GetLocation()));
                     }
                 }
             }
+
+            void AddConsumer(INamedTypeSymbol requestType)
+            {
+                if (consumedTypes.Add(requestType))
+                {
+                    consumers.Add((member, requestType));
+                }
+            }
+        }
+
+        private static bool IsSendAsyncSyntax(ExpressionSyntax expression)
+        {
+            return expression switch
+            {
+                MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText == "SendAsync",
+                MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText == "SendAsync",
+                _ => false,
+            };
+        }
+
+        private static bool IsMediatorSend(IInvocationOperation call, IMethodSymbol mediatorSend)
+        {
+            IMethodSymbol target = call.TargetMethod;
+            if (SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, mediatorSend))
+            {
+                return true;
+            }
+
+            INamedTypeSymbol receiver = call.Instance?.Type as INamedTypeSymbol ?? target.ContainingType;
+            IMethodSymbol? implementation = receiver.FindImplementationForInterfaceMember(mediatorSend) as IMethodSymbol;
+            for (IMethodSymbol? method = target; method is not null; method = method.OverriddenMethod)
+            {
+                if (SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, implementation?.OriginalDefinition))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsConcreteRequest(INamedTypeSymbol type, INamedTypeSymbol requestInterface)
+        {
+            return (type.TypeKind is TypeKind.Class or TypeKind.Struct)
+                && !type.IsAbstract
+                && IsClosedType(type)
+                && type.AllInterfaces.Any(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, requestInterface));
+        }
+
+        private static bool IsClosedType(ITypeSymbol type)
+        {
+            return type switch
+            {
+                ITypeParameterSymbol => false,
+                IArrayTypeSymbol array => IsClosedType(array.ElementType),
+                INamedTypeSymbol named => !named.IsUnboundGenericType
+                    && (named.ContainingType is null || IsClosedType(named.ContainingType))
+                    && named.TypeArguments.All(IsClosedType),
+                _ => true,
+            };
         }
 
         private static List<Models.CompositionRouteInfo> BuildRoutes(

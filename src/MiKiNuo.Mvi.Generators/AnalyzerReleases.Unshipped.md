@@ -25,3 +25,6 @@ MVI0201 | Mvi | Error | MviPipelineDeclarationInvalid
 MVI0202 | Mvi | Error | MviFeatureDeclarationInvalid
 MVI0203 | Mvi | Error | MviViewDeclarationInvalid
 MVI0204 | Mvi | Warning | 业务状态公开 setter、可写字段或常见可变集合；不证明深度不可变。
+MVI0028 | MviComposition | Error | 请求消费声明必须引用实现 IMviRequest<TResponse> 的具体请求类型。
+MVI0029 | MviDi | Error | 容器单例不能直接或间接捕获作用域和 Feature 实例依赖。
+MVI0030 | MviComposition | Error | 无法静态确定 SendAsync 的具体请求类型时须声明消费契约。

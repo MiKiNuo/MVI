@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using MiKiNuo.Mvi.Abstractions.DI;
+using MiKiNuo.Mvi.Generators.Diagnostics;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
 
@@ -16,6 +17,12 @@ public sealed partial class MviDiContainerGenerator
     /// </summary>
     internal static partial class Analysis
     {
+        private static readonly DiagnosticDescriptor SingletonCapturesInstanceRule = new(
+            DiagnosticIdCatalog.MviDiSingletonCapturesInstance,
+            "容器单例捕获作用域或 Feature 实例依赖",
+            "容器单例不能捕获作用域或 Feature 实例依赖：{0}。",
+            "MviDi", DiagnosticSeverity.Error, true);
+
         /// <summary>
         /// 将单个标记 [DiService] 的类型解析为生成模型。
         /// </summary>
@@ -49,10 +56,8 @@ public sealed partial class MviDiContainerGenerator
                 }
             }
 
-            IReadOnlyList<string> constructorParameterTypeNames = BuildConstructorParameterTypeNames(
-                classSymbol,
-                honorDiConstructorAttribute: true,
-                stripTopLevelNullableAnnotation: false);
+            IMethodSymbol? constructor = SelectConstructor(classSymbol, honorDiConstructorAttribute: true);
+            IReadOnlyList<string> constructorParameterTypeNames = FormatConstructorParameters(constructor, stripTopLevelNullableAnnotation: false);
 
             return new Models.DiServiceInfo(
                 classSymbol.ContainingAssembly.Name,
@@ -60,7 +65,96 @@ public sealed partial class MviDiContainerGenerator
                 implementationTypeName,
                 lifetime,
                 @namespace,
-                constructorParameterTypeNames);
+                GetMetadataName(classSymbol),
+                constructorParameterTypeNames,
+                constructor?.Parameters.Select(parameter => parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).ToArray()
+                    ?? System.Array.Empty<string>());
+        }
+
+        /// <summary>在发射前检查容器单例对作用域和 Feature 实例的捕获。</summary>
+        public static void ValidateSingletonDependencies(
+            IReadOnlyList<Models.DiServiceInfo> services,
+            IReadOnlyList<Models.MviFeatureInfo> features,
+            Compilation compilation,
+            SourceProductionContext context)
+        {
+            HashSet<string> instanceTypes = new(System.StringComparer.Ordinal)
+            {
+                "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.IMviMediator",
+                "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.MviMediatorEndpoint",
+                "global::MiKiNuo.Mvi.Runtime.DI.IMviScope",
+                "global::MiKiNuo.Mvi.Runtime.DI.IMviResolver",
+            };
+            foreach (Models.MviFeatureInfo feature in features)
+            {
+                instanceTypes.Add(feature.StoreTypeName);
+                instanceTypes.Add(feature.Reducer.TypeName);
+                instanceTypes.Add(feature.Handler.TypeName);
+                if (feature.ViewModel is not null)
+                {
+                    instanceTypes.Add(feature.ViewModel.TypeName);
+                }
+
+                foreach (Models.FeatureComponentInfo middleware in feature.Middlewares)
+                {
+                    instanceTypes.Add(middleware.TypeName);
+                }
+            }
+
+            // 与工厂表一致，依赖解析采用每个契约的首个注册。
+            Dictionary<string, Models.DiServiceInfo> registrations = services
+                .GroupBy(service => service.ServiceTypeName, System.StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), System.StringComparer.Ordinal);
+            foreach (Models.DiServiceInfo service in registrations.Values)
+            {
+                if (service.Lifetime != ServiceLifetime.Singleton)
+                {
+                    continue;
+                }
+
+                List<string> path = new() { service.ServiceTypeName };
+                HashSet<string> visited = new(System.StringComparer.Ordinal) { service.ServiceTypeName };
+                if (service.ConstructorDependencyTypeNames.Any(FindCaptiveDependency))
+                {
+                    INamedTypeSymbol? implementation = compilation.Assembly.GetTypeByMetadataName(service.ImplementationMetadataName);
+                    Location? location = implementation is null ? null : GeneratorSyntaxHelpers.FindAttribute(implementation, "DiService")
+                        ?.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation();
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        SingletonCapturesInstanceRule,
+                        location ?? implementation?.Locations.FirstOrDefault(),
+                        string.Join(" -> ", path)));
+                }
+
+                bool FindCaptiveDependency(string dependency)
+                {
+                    path.Add(dependency);
+                    if (instanceTypes.Contains(dependency))
+                    {
+                        return true;
+                    }
+
+                    if (visited.Add(dependency) && registrations.TryGetValue(dependency, out Models.DiServiceInfo? registration)
+                        && (registration.Lifetime == ServiceLifetime.Scoped || registration.ConstructorDependencyTypeNames.Any(FindCaptiveDependency)))
+                    {
+                        return true;
+                    }
+
+                    path.RemoveAt(path.Count - 1);
+                    return false;
+                }
+            }
+        }
+
+        private static string GetMetadataName(INamedTypeSymbol type)
+        {
+            if (type.ContainingType is INamedTypeSymbol containingType)
+            {
+                return GetMetadataName(containingType) + "+" + type.MetadataName;
+            }
+
+            return type.ContainingNamespace.IsGlobalNamespace
+                ? type.MetadataName
+                : type.ContainingNamespace.ToDisplayString() + "." + type.MetadataName;
         }
 
         /// <summary>
@@ -81,6 +175,11 @@ public sealed partial class MviDiContainerGenerator
             bool honorDiConstructorAttribute,
             bool stripTopLevelNullableAnnotation)
         {
+            return FormatConstructorParameters(SelectConstructor(classSymbol, honorDiConstructorAttribute), stripTopLevelNullableAnnotation);
+        }
+
+        private static IMethodSymbol? SelectConstructor(INamedTypeSymbol classSymbol, bool honorDiConstructorAttribute)
+        {
             IMethodSymbol? selected = null;
 
             if (honorDiConstructorAttribute)
@@ -90,11 +189,14 @@ public sealed partial class MviDiContainerGenerator
                         GeneratorSyntaxHelpers.FindAttribute(constructor, "DiConstructor") is not null);
             }
 
-            selected ??= classSymbol.Constructors
+            return selected ?? classSymbol.Constructors
                 .Where(static constructor => constructor.DeclaredAccessibility == Accessibility.Public)
                 .OrderByDescending(static constructor => constructor.Parameters.Length)
                 .FirstOrDefault();
+        }
 
+        private static IReadOnlyList<string> FormatConstructorParameters(IMethodSymbol? selected, bool stripTopLevelNullableAnnotation)
+        {
             if (selected is null || selected.Parameters.Length == 0)
             {
                 return System.Array.Empty<string>();

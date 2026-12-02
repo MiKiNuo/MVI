@@ -2,6 +2,7 @@ namespace MiKiNuo.Mvi.Tests;
 
 using MiKiNuo.Mvi.Runtime.MVI.Mediator;
 using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
+using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 
 /// <summary>验证组合范围内的请求与通知。</summary>
 public sealed class MviCompositionMediatorTests
@@ -45,6 +46,57 @@ public sealed class MviCompositionMediatorTests
 
     /// <summary>表示已发生的变化。</summary>
     private sealed record Changed : IMviNotification;
+
+    /// <summary>工厂创建的目标必须等待请求清理完毕，发送方仍可提前结束等待。</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task GeneratedFeatureDrainsIncomingRequestsBeforeReleasingDependenciesAsync(bool sendBeforeAttach)
+    {
+        using MviCompositionScope scope = new();
+        using MviMediatorEndpoint sender = scope.CreateEndpoint(Guid.NewGuid());
+        using MviMediatorEndpoint target = scope.CreateEndpoint(Guid.NewGuid());
+        using var dependency = new RequestResource();
+        var cleaning = TestCheck.Signal();
+        var release = TestCheck.Signal();
+        bool disposedDuringCleanup = true;
+        scope.Register<Query, string>(target.InstanceId, async (_, token) =>
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            finally
+            {
+                cleaning.TrySetResult();
+                await release.Task;
+                disposedDuringCleanup = dependency.Disposed;
+            }
+            return string.Empty;
+        });
+        scope.Bind<Query>(sender.InstanceId, target.InstanceId);
+        Task<string>? waiting = sendBeforeAttach ? sender.SendAsync(new Query()).AsTask() : null;
+        await using var feature = await new GeneratedMviContainer().CreateLoginInstanceAsync(target);
+        await feature.Own(dependency);
+        waiting ??= sender.SendAsync(new Query()).AsTask();
+        Task closing = feature.DisposeAsync().AsTask();
+        try
+        {
+            await cleaning.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await TestCheck.ThrowsAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+            await TestCheck.ThrowsAsync<MviMediatorRouteNotFoundException>(() => sender.SendAsync(new Query()).AsTask());
+            await Assert.That(closing.IsCompleted).IsFalse();
+            await Assert.That(dependency.Disposed).IsFalse();
+        }
+        finally { release.TrySetResult(); }
+        await closing.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(disposedDuringCleanup).IsFalse();
+        await Assert.That(dependency.Disposed).IsTrue();
+    }
+
+    private sealed class RequestResource : IDisposable
+    {
+        internal bool Disposed { get; private set; }
+        /// <summary>记录目标依赖已经释放。</summary>
+        public void Dispose() => Disposed = true;
+    }
     /// <summary>同类型请求按来源绑定到明确实例。</summary>
     [Test]
     public async Task RequestsFollowInstanceBindingsAsync()

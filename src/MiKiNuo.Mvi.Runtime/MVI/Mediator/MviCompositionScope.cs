@@ -2,6 +2,7 @@ namespace MiKiNuo.Mvi.Runtime.MVI.Mediator;
 
 using System.Diagnostics.CodeAnalysis;
 using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
+using MiKiNuo.Mvi.Runtime.MVI.Composition;
 
 /// <summary>管理组合范围内显式接线的实例通信。</summary>
 public sealed class MviCompositionScope : IDisposable
@@ -11,7 +12,7 @@ public sealed class MviCompositionScope : IDisposable
     /// <summary>串行保护短小的同步接纳与注销，不在此执行异步业务链。</summary>
     private readonly object _deliveryGate = new();
     /// <summary>实例生命周期。</summary>
-    private readonly Dictionary<Guid, CancellationTokenSource> _members = new();
+    private readonly Dictionary<Guid, MviMediatorEndpoint> _members = new();
     /// <summary>只注册一次后只读的契约路由。</summary>
     private readonly Dictionary<(Guid Target, Type Request), Route> _routes = new();
     /// <summary>来源请求的目标绑定。</summary>
@@ -32,8 +33,9 @@ public sealed class MviCompositionScope : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_used.Add(instanceId)) throw new InvalidOperationException("实例标识不能重复使用。");
-            _members.Add(instanceId, new CancellationTokenSource());
-            return new MviMediatorEndpoint(this, instanceId);
+            MviMediatorEndpoint endpoint = new(this, instanceId);
+            _members.Add(instanceId, endpoint);
+            return endpoint;
         }
     }
 
@@ -156,11 +158,22 @@ public sealed class MviCompositionScope : IDisposable
     /// <summary>取得仍存活的实例处理器。</summary>
     /// <param name="id">实例标识。</param>
     /// <returns>实例生命周期。</returns>
-    private CancellationTokenSource GetMember(Guid id)
+    private MviMediatorEndpoint GetMember(Guid id)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!_members.TryGetValue(id, out CancellationTokenSource? member)) throw new ObjectDisposedException("实例端点", "实例不存在或已关闭。");
+        if (!_members.TryGetValue(id, out MviMediatorEndpoint? member)) throw new ObjectDisposedException("实例端点", "实例不存在或已关闭。");
         return member;
+    }
+
+    internal void AttachOwner(MviFeatureInstance instance)
+    {
+        lock (_gate)
+        {
+            MviMediatorEndpoint endpoint = GetMember(instance.Id);
+            if (endpoint.Owner is not null) throw new InvalidOperationException("端点已由 Feature 接管。");
+            instance.AttachEndpoint(endpoint);
+            endpoint.Owner = instance;
+        }
     }
 
     /// <summary>发送已绑定的请求。</summary>
@@ -174,15 +187,18 @@ public sealed class MviCompositionScope : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         Route route;
+        MviMediatorEndpoint destination;
         CancellationTokenSource lifetime;
         lock (_gate)
         {
-            CancellationTokenSource origin = GetMember(source);
+            MviMediatorEndpoint origin = GetMember(source);
             if (!_bindings.TryGetValue((source, request.GetType()), out Guid target)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
-            CancellationTokenSource destination = GetMember(target);
+            destination = GetMember(target);
             if (!_routes.TryGetValue((target, request.GetType()), out Route? found)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
             route = found;
-            lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, origin.Token, destination.Token);
+            destination.BeginRequest();
+            try { lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, origin.Lifetime.Token, destination.Lifetime.Token); }
+            catch { destination.EndRequest(); throw; }
         }
         Task<TResponse> handlerTask;
         CancellationToken handlerToken;
@@ -195,16 +211,17 @@ public sealed class MviCompositionScope : IDisposable
         catch
         {
             lifetime.Dispose();
+            destination.EndRequest();
             throw;
         }
         // CTS 寿命与调用方等待解耦：处理器完成后才释放，迟到异常在此观察。
         _ = handlerTask.ContinueWith(
-            static (task, state) =>
+            task =>
             {
                 _ = task.Exception;
-                ((CancellationTokenSource)state!).Dispose();
+                lifetime.Dispose();
+                destination.EndRequest();
             },
-            lifetime,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -213,6 +230,7 @@ public sealed class MviCompositionScope : IDisposable
 
     /// <summary>移除实例和相关接线。</summary>
     /// <param name="id">实例标识。</param>
+    [SuppressMessage("Reliability", "CA2000", Justification = "本方法实现端点 Dispose；移除后在 finally 释放端点的 CTS。")]
     internal void Remove(Guid id)
     {
         CancellationTokenSource? lifetime = null;
@@ -221,7 +239,9 @@ public sealed class MviCompositionScope : IDisposable
             lock (_deliveryGate)
             lock (_gate)
             {
-                if (!_members.Remove(id, out lifetime)) return;
+                if (!_members.Remove(id, out MviMediatorEndpoint? endpoint)) return;
+                endpoint.Owner = null;
+                lifetime = endpoint.Lifetime;
                 foreach ((Guid Source, Type Request) key in _bindings.Where(pair => pair.Key.Source == id || pair.Value == id).Select(pair => pair.Key).ToArray()) _bindings.Remove(key);
                 foreach ((Guid Target, Type Request) key in _routes.Keys.Where(key => key.Target == id).ToArray()) _routes.Remove(key);
                 foreach (Subscription subscription in _subscriptions.Where(subscription => subscription.Target == id).ToArray())
@@ -241,7 +261,8 @@ public sealed class MviCompositionScope : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            lifetimes = _members.Values.ToArray();
+            lifetimes = _members.Values.Select(endpoint => endpoint.Lifetime).ToArray();
+            foreach (MviMediatorEndpoint endpoint in _members.Values) endpoint.Owner = null;
             _members.Clear();
             _bindings.Clear();
             _routes.Clear();

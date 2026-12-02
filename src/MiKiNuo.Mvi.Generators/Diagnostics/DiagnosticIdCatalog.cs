@@ -116,6 +116,15 @@ public static class DiagnosticIdCatalog
     /// <summary>组合成员处理器类型无法解析为符号，路由与订阅接线已跳过。</summary>
     public const string MviCompositionHandlerUnresolved = "MVI0027";
 
+    /// <summary>组合请求消费声明引用了无效请求类型。</summary>
+    public const string MviCompositionConsumerInvalid = "MVI0028";
+
+    /// <summary>容器单例捕获作用域或 Feature 实例依赖。</summary>
+    public const string MviDiSingletonCapturesInstance = "MVI0029";
+
+    /// <summary>中介者调用的实际请求类型无法静态确定，且未声明具体消费契约。</summary>
+    public const string MviCompositionRequestTypeUnknown = "MVI0030";
+
     /// <summary>
     /// 获取全部已发布的诊断 ID 列表。
     /// 列表顺序与诊断类别（ARCH → DOC → CODE → MVI）保持一致，便于人工审查。
@@ -151,6 +160,9 @@ public static class DiagnosticIdCatalog
         MviCompositionNotPartial,
         MviCompositionMemberUnknown,
         MviCompositionHandlerUnresolved,
+        MviCompositionConsumerInvalid,
+        MviDiSingletonCapturesInstance,
+        MviCompositionRequestTypeUnknown,
         MviBindingDeclarationInvalid,
         MviPipelineDeclarationInvalid,
         MviFeatureDeclarationInvalid,

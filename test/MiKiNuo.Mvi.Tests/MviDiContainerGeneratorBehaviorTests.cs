@@ -11,6 +11,35 @@ namespace MiKiNuo.Mvi.Tests;
 /// </summary>
 public sealed class MviDiContainerGeneratorBehaviorTests
 {
+    /// <summary>纯 DI 编译在单例注册处报告直接与间接作用域捕获。</summary>
+    [Test]
+    [Arguments("ScopeDependency", "global::Consumer -> global::ScopeDependency")]
+    [Arguments("Bridge", "global::Consumer -> global::Bridge -> global::ScopeDependency")]
+    public async Task SingletonCapturingScopedDependencyReportsChainAsync(string dependency, string chain)
+    {
+        string source = $$"""
+            using MiKiNuo.Mvi.Abstractions.DI;
+            [DiService(ServiceLifetime.Scoped)] public sealed class ScopeDependency;
+            [DiService(ServiceLifetime.Transient)] public sealed class Bridge(ScopeDependency scope)
+            {
+                public ScopeDependency Scope { get; } = scope;
+            }
+            [DiService] public sealed class Consumer({{dependency}} dependency)
+            {
+                public {{dependency}} Dependency { get; } = dependency;
+            }
+            """;
+        GeneratorDriverRunResult result = GeneratorTestHost.RunGenerator<MviDiContainerGenerator>(
+            source, GeneratorTestHost.FrameworkReferences);
+        Diagnostic? diagnostic = result.Diagnostics.SingleOrDefault(candidate => candidate.Id == "MVI0029");
+
+        await Assert.That(diagnostic is not null).IsTrue();
+        await Assert.That(diagnostic!.Severity).IsEqualTo(DiagnosticSeverity.Error);
+        await Assert.That(diagnostic.GetMessage()).Contains(chain);
+        await Assert.That(diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan))
+            .IsEqualTo("DiService");
+    }
+
     /// <summary>
     /// 验证含 [DiService] 的类
     /// 触发生成器产出可编译的容器代码。

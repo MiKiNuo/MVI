@@ -6,6 +6,7 @@ using MiKiNuo.Mvi.Binding.EventBinding;
 using MiKiNuo.Mvi.Binding.Threading;
 using MiKiNuo.Mvi.Binding.ViewModel;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
+using R3;
 using TUnit.Assertions;
 using TUnit.Core;
 namespace MiKiNuo.Mvi.Tests;
@@ -85,14 +86,101 @@ public sealed class MviCommandTests
         await Assert.That(notifications).IsEqualTo(1);
     }
 
+    /// <summary>命令开始和结束时拒投，仍保留业务成功、异常和取消语义。</summary>
+    [Test]
+    [Arguments("success")]
+    [Arguments("failure")]
+    [Arguments("cancel")]
+    public async Task ExecutionPreservesBusinessOutcomeWhenNotificationsAreRejectedAsync(string outcome)
+    {
+        NotificationUiDispatcher ui = new() { FailNext = true };
+        TaskCompletionSource business = TestCheck.Signal();
+        InvalidOperationException failure = new("business");
+        using CancellationTokenSource cancellation = new();
+        List<Exception> reported = [];
+        Action<Exception> previous = ObservableSystem.GetUnhandledExceptionHandler();
+        ObservableSystem.RegisterUnhandledExceptionHandler(exception => reported.Add(exception));
+        try
+        {
+            int calls = 0;
+            using MviAsyncCommand command = new(static () => true, (_, _) =>
+            {
+                calls++;
+                return new ValueTask(business.Task);
+            }, ui);
+            Task execution = command.ExecuteAsync(null).AsTask();
+            await Assert.That(calls).IsEqualTo(1);
+            await Assert.That(command.IsRunning).IsTrue();
+            ui.FailNext = true;
+
+            switch (outcome)
+            {
+                case "failure":
+                    business.SetException(failure);
+                    Exception actual = await TestCheck.ThrowsAsync<InvalidOperationException>(() => execution);
+                    await Assert.That(actual).IsSameReferenceAs(failure);
+                    break;
+                case "cancel":
+                    cancellation.Cancel();
+                    business.SetCanceled(cancellation.Token);
+                    OperationCanceledException canceled = await TestCheck.ThrowsAsync<OperationCanceledException>(() => execution);
+                    await Assert.That(canceled.CancellationToken).IsEqualTo(cancellation.Token);
+                    break;
+                default:
+                    business.SetResult();
+                    await execution;
+                    break;
+            }
+
+            await Assert.That(command.IsRunning).IsFalse();
+            await Assert.That(command.CanExecute(null)).IsTrue();
+            await Assert.That(reported.Select(exception => exception.Message).SequenceEqual(["post", "post"])).IsTrue();
+        }
+        finally { ObservableSystem.RegisterUnhandledExceptionHandler(previous); }
+    }
+
+    /// <summary>平台入口的错误投递再次被拒时，原始异常和拒投原因进入 R3 诊断。</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PlatformExecutionReportsOriginalAndUiFailureWhenErrorPostIsRejectedAsync(bool asynchronous)
+    {
+        NotificationUiDispatcher ui = new() { RejectAll = true };
+        TaskCompletionSource business = TestCheck.Signal();
+        TaskCompletionSource<AggregateException> reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        InvalidOperationException failure = new("business");
+        Action<Exception> previous = ObservableSystem.GetUnhandledExceptionHandler();
+        ObservableSystem.RegisterUnhandledExceptionHandler(exception =>
+        {
+            if (exception is AggregateException aggregate) reported.TrySetResult(aggregate);
+            throw new InvalidOperationException("diagnostic observer");
+        });
+        try
+        {
+            using MviAsyncCommand command = new(static () => true,
+                (_, _) => asynchronous ? new ValueTask(business.Task) : throw failure, ui);
+            int events = 0;
+            command.UnhandledException += (_, _) => events++;
+            command.Execute("secret");
+            if (asynchronous) business.SetException(failure);
+            AggregateException aggregate = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(aggregate.InnerExceptions[0]).IsSameReferenceAs(failure);
+            await Assert.That(aggregate.InnerExceptions[1].Message).IsEqualTo("post");
+            await Assert.That(command.IsRunning).IsFalse();
+            await Assert.That(events).IsEqualTo(0);
+        }
+        finally { ObservableSystem.RegisterUnhandledExceptionHandler(previous); }
+    }
+
     private sealed class NotificationUiDispatcher : IMviUiDispatcher
     {
         internal readonly ConcurrentQueue<Action> Queue = new();
+        internal bool RejectAll;
         internal bool FailNext;
         /// <summary>记录待执行回调，或模拟一次平台投递失败。</summary>
         public void Post(Action action)
         {
-            if (FailNext) { FailNext = false; throw new InvalidOperationException("post"); }
+            if (RejectAll || FailNext) { FailNext = false; throw new InvalidOperationException("post"); }
             Queue.Enqueue(action);
         }
         internal void RunNext()

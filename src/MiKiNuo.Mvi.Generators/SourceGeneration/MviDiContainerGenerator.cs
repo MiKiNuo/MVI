@@ -92,13 +92,18 @@ public sealed partial class MviDiContainerGenerator : IIncrementalGenerator
                 compilation,
                 productionContext);
 
+            IReadOnlyList<Models.DiServiceInfo> serviceRegistrations = discoveredServices.IsDefaultOrEmpty
+                ? System.Array.Empty<Models.DiServiceInfo>()
+                : discoveredServices;
+            Analysis.ValidateSingletonDependencies(serviceRegistrations, features, compilation, productionContext);
+
             string assemblyName = discoveredServices.IsDefaultOrEmpty
                 ? compilation.AssemblyName ?? "GeneratedMviAssembly"
                 : discoveredServices[0].AssemblyName;
 
             string source = Emission.GenerateContainerSource(
                 assemblyName,
-                discoveredServices.IsDefaultOrEmpty ? System.Array.Empty<Models.DiServiceInfo>() : discoveredServices,
+                serviceRegistrations,
                 features,
                 compositions);
             productionContext.AddSource(

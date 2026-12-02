@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
-using MiKiNuo.Mvi.Abstractions.DI;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
 
@@ -13,8 +12,7 @@ public sealed partial class MviDiContainerGenerator
         /// <summary>发射实例工厂及复用服务工厂表的局部解析器。</summary>
         /// <param name="builder">代码缓冲。</param>
         /// <param name="features">Feature 定义。</param>
-        /// <param name="services">普通服务定义。</param>
-        private static void EmitInstanceFactories(StringBuilder builder, IReadOnlyList<Models.MviFeatureInfo> features, IReadOnlyList<Models.DiServiceInfo> services)
+        private static void EmitInstanceFactories(StringBuilder builder, IReadOnlyList<Models.MviFeatureInfo> features)
         {
             if (!features.Any(feature => feature.ViewModel is not null))
             {
@@ -80,7 +78,7 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("            " + feature.ViewModel.TypeName + " vm = services.Resolve<" + feature.ViewModel.TypeName + ">();");
                 builder.AppendLine("            vm.VerifyBindingsInitialized();");
                 builder.AppendLine("            " + handle + " instance = new(endpoint.InstanceId, vm, services.Resources, services.Stops);");
-                builder.AppendLine("            _ = instance.Lifetime.Register(endpoint.Dispose);");
+                builder.AppendLine("            endpoint.AttachTo(instance);");
                 builder.AppendLine("            return (instance, services);");
                 builder.AppendLine("        }");
                 builder.AppendLine("        catch (Exception failure)");
@@ -95,30 +93,6 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("    }");
             }
 
-            HashSet<string> ownedTypes = new(System.StringComparer.Ordinal)
-            {
-                MediatorTypeName,
-                "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.MviMediatorEndpoint",
-                "global::MiKiNuo.Mvi.Runtime.DI.IMviScope",
-                "global::MiKiNuo.Mvi.Runtime.DI.IMviResolver",
-            };
-            foreach (Models.MviFeatureInfo feature in features)
-            {
-                ownedTypes.Add(feature.StoreTypeName);
-                ownedTypes.Add(feature.Reducer.TypeName);
-                if (feature.ViewModel is not null) ownedTypes.Add(feature.ViewModel.TypeName);
-                if (feature.Handler is not null) ownedTypes.Add(feature.Handler.TypeName);
-                foreach (Models.FeatureComponentInfo middleware in feature.Middlewares) ownedTypes.Add(middleware.TypeName);
-            }
-            Dictionary<string, Models.DiServiceInfo> serviceMap = services.GroupBy(service => service.ServiceTypeName)
-                .ToDictionary(group => group.Key, group => group.First(), System.StringComparer.Ordinal);
-            builder.AppendLine("    private static readonly HashSet<Type> _instanceCapturingSingletons = new() {");
-            foreach (Models.DiServiceInfo service in services)
-            {
-                if (service.Lifetime == ServiceLifetime.Singleton && CapturesInstance(service.ServiceTypeName, ownedTypes, serviceMap, new HashSet<string>(System.StringComparer.Ordinal)))
-                    builder.AppendLine("        typeof(" + service.ServiceTypeName + "),");
-            }
-            builder.AppendLine("    };");
             builder.AppendLine("""
                 internal sealed class InstanceServices : IMviServiceFactoryReceiver
                 {
@@ -154,7 +128,6 @@ public sealed partial class MviDiContainerGenerator
                             {
                                 if (entry.Lifetime == ServiceLifetime.Singleton)
                                 {
-                                    if (_instanceCapturingSingletons.Contains(type)) throw new InvalidOperationException($"单例不能捕获 Feature 或作用域依赖：{type}");
                                     return _root.Resolve(type);
                                 }
                                 created = entry.Factory(this);
@@ -169,21 +142,6 @@ public sealed partial class MviDiContainerGenerator
                         }
                     }
                 """);
-        }
-
-        /// <summary>沿已知构造图检查单例是否捕获实例依赖。</summary>
-        /// <param name="type">当前服务类型。</param>
-        /// <param name="owned">实例独占类型集合。</param>
-        /// <param name="services">服务图。</param>
-        /// <param name="visited">当前遍历访问集合。</param>
-        /// <returns>存在实例或作用域依赖时为真。</returns>
-        private static bool CapturesInstance(string type, HashSet<string> owned, Dictionary<string, Models.DiServiceInfo> services, HashSet<string> visited)
-        {
-            type = type.TrimEnd('?');
-            if (owned.Contains(type)) return true;
-            if (!visited.Add(type) || !services.TryGetValue(type, out Models.DiServiceInfo? service)) return false;
-            return service.Lifetime == ServiceLifetime.Scoped
-                || service.ConstructorParameterTypeNames.Any(dependency => CapturesInstance(dependency, owned, services, visited));
         }
 
         /// <summary>注册实例独占组件的延迟工厂，构造实参经实例服务表解析。</summary>
