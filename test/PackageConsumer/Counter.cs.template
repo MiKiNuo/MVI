@@ -28,7 +28,7 @@ public sealed record Added(int Amount) : IMviMutation<CounterState>;
 #endif
 public sealed partial class CounterHandler : MviIntentHandler<CounterState, AddIntent>
 {
-    [MviHandle(typeof(AddIntent))]
+    [MviHandle]
     private ValueTask Add(AddIntent intent, IIntentContext<CounterState> context, CancellationToken token)
     {
         context.Reduce(new Added(intent.Amount));
@@ -37,7 +37,7 @@ public sealed partial class CounterHandler : MviIntentHandler<CounterState, AddI
 }
 public sealed partial class CounterReducer : MviReducerBase<CounterState>
 {
-    [MviReduce(typeof(Added))]
+    [MviReduce]
     private static CounterState Apply(CounterState state, Added mutation) => new(state.Value + mutation.Amount);
 }
 #if HAS_BINDING

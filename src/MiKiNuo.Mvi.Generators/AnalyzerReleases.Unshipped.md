@@ -28,3 +28,8 @@ MVI0204 | Mvi | Warning | 业务状态公开 setter、可写字段或常见可�
 MVI0028 | MviComposition | Error | 请求消费声明必须引用实现 IMviRequest<TResponse> 的具体请求类型。
 MVI0029 | MviDi | Error | 容器单例不能直接或间接捕获作用域和 Feature 实例依赖。
 MVI0030 | MviComposition | Error | 无法静态确定 SendAsync 的具体请求类型时须声明消费契约。
+MVI0031 | MviHandler | Error | Handler 方法声明为 async void 时框架无法等待，须返回 Task 或 ValueTask。
+MVI0032 | MviHandler | Error | Handler 丢弃业务任务时框架会提前结束派发，须 await 或返回该任务。
+MVI0033 | MviHandler | Error | Handler 把上下文或业务任务保存到字段或属性，只能用于本次调用。
+MVI0034 | MviViewModel | Error | ViewModel 直接调用中介者、业务服务、I/O 入口或派发 Intent，应移至 Handler。
+MVI0035 | MviViewModel | Error | ViewModel 修改输入草稿或业务状态，应通过命令或绑定提交。

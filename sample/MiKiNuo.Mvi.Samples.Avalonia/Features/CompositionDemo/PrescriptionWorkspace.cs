@@ -30,7 +30,7 @@ public sealed record PrescriptionWorkspaceMutation(MedicineAdded Change) : IMviM
 /// <summary>只接受比当前更新的摘要版本。</summary>
 public sealed partial class PrescriptionWorkspaceReducer : MviReducerBase<PrescriptionWorkspaceState>
 {
-    [MviReduce(typeof(PrescriptionWorkspaceMutation))]
+    [MviReduce]
     private static PrescriptionWorkspaceState Update(PrescriptionWorkspaceState state, PrescriptionWorkspaceMutation change)
         => change.Change.Version > state.Version ? new(change.Change.Name, change.Change.Version) : state;
 }
@@ -38,11 +38,10 @@ public sealed partial class PrescriptionWorkspaceReducer : MviReducerBase<Prescr
 [MviFeature]
 public sealed partial class PrescriptionWorkspaceHandler : MviIntentHandler<PrescriptionWorkspaceState, PrescriptionWorkspaceIntent>
 {
-    [MviHandle(typeof(PrescriptionWorkspaceIntent))]
-    private static ValueTask UpdateAsync(PrescriptionWorkspaceIntent intent, IIntentContext<PrescriptionWorkspaceState> context, CancellationToken cancellationToken)
+    [MviHandle]
+    private static void Update(PrescriptionWorkspaceIntent intent, IIntentContext<PrescriptionWorkspaceState> context)
     {
         context.Reduce(new PrescriptionWorkspaceMutation(intent.Change));
-        return ValueTask.CompletedTask;
     }
     /// <summary>只承诺接纳，完成状态通过本实例 State 观察。</summary>
     [MviNotificationAcceptor(typeof(MedicineAdded))]

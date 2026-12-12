@@ -5,7 +5,7 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Shell;
 [MviFeature]
 public sealed partial class AppShellHandler(MviMediatorEndpoint endpoint) : MviIntentHandler<AppShellState, AppShellIntent>
 {
-    [MviHandle(typeof(AppShellIntent))]
+    [MviHandle]
     private async ValueTask NavigateAsync(AppShellIntent intent, IIntentContext<AppShellState> context, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

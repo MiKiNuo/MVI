@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using MiKiNuo.Mvi.Generators.SourceGeneration;
 namespace MiKiNuo.Mvi.Tests;
 /// <summary>真实框架引用下合并编译生成产物的测试宿主。</summary>
@@ -53,6 +54,12 @@ internal static class GeneratorTestHost
     }
     /// <summary>实际执行生成后的组件图；反射只存在于测试宿主。</summary>
     public static Task<bool> ProbeFrameworkAsync(string source) => ProbeAsync(source, FrameworkReferences, FrameworkGenerators());
+    /// <summary>在真实框架引用和生成结果上运行边界分析器，只返回分析器诊断。</summary>
+    public static async Task<ImmutableArray<Diagnostic>> AnalyzeFrameworkAsync(string source, params DiagnosticAnalyzer[] analyzers)
+    {
+        Driver(FrameworkGenerators()).RunGeneratorsAndUpdateCompilation(CreateCompilation(source, FrameworkReferences), out Compilation compilation, out _);
+        return await compilation.WithAnalyzers(analyzers.ToImmutableArray()).GetAnalyzerDiagnosticsAsync();
+    }
     private static IIncrementalGenerator[] FrameworkGenerators() =>
     [new MviIntentDispatchGenerator(), new MviReducerDispatchGenerator(), new MviViewModelGenerator(), new MviDiContainerGenerator(), new MviStatePathsGenerator()];
     private static GeneratorDriver Driver(params IIncrementalGenerator[] generators)

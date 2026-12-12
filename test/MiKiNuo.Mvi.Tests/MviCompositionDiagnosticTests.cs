@@ -20,7 +20,7 @@ public sealed class MviCompositionDiagnosticTests
             [MviFeature]
             public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
             {
-                [MviHandle(typeof(DemoIntent.Go))]
+                [MviHandle]
                 private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
                 [MviRouteHandler(typeof(DemoRequest))]
                 public ValueTask<DemoResponse> RouteOne(DemoRequest request, CancellationToken token) => ValueTask.FromResult(new DemoResponse());
@@ -39,7 +39,7 @@ public sealed class MviCompositionDiagnosticTests
             [MviFeature]
             public sealed partial class DemoHandler(IMviMediator mediator) : MviIntentHandler<DemoState, DemoIntent>
             {
-                [MviHandle(typeof(DemoIntent.Go))]
+                [MviHandle]
                 private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
                 public ValueTask<DemoResponse> ConsumeAsync(CancellationToken token) => mediator.SendAsync(new OrphanRequest(), token);
             }
@@ -112,7 +112,7 @@ public sealed class MviCompositionDiagnosticTests
             [MviConsumesRequest(typeof(DemoRequest))]
             public sealed partial class DemoHandler(IMviMediator mediator) : MviIntentHandler<DemoState, DemoIntent>
             {
-                [MviHandle(typeof(DemoIntent.Go))]
+                [MviHandle]
                 private async ValueTask HandleAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken token)
                 {
                     await RequestHelper.SendAsync(mediator, token);
@@ -131,14 +131,14 @@ public sealed class MviCompositionDiagnosticTests
             public sealed record ProviderMutation : IMviMutation<ProviderState>;
             public sealed partial class ProviderReducer : MviReducerBase<ProviderState>
             {
-                [MviReduce(typeof(ProviderMutation))]
+                [MviReduce]
                 private static ProviderState Step(ProviderState state, ProviderMutation mutation) => state;
             }
             public sealed partial class ProviderViewModel : MviViewModelBase<ProviderState, ProviderIntent> { }
             [MviFeature]
             public sealed partial class ProviderHandler : MviIntentHandler<ProviderState, ProviderIntent>
             {
-                [MviHandle(typeof(ProviderIntent))]
+                [MviHandle]
                 private static ValueTask IgnoreAsync(ProviderIntent intent, IIntentContext<ProviderState> context, CancellationToken token)
                     => ValueTask.CompletedTask;
                 [MviRouteHandler(typeof(DemoRequest))]
@@ -208,7 +208,7 @@ public sealed class MviCompositionDiagnosticTests
             [MviFeature]
             public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
             {
-                [MviHandle(typeof(DemoIntent.Go))]
+                [MviHandle]
                 private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
                 [MviRouteHandler(typeof(DemoRequest))]
                 public void BadRoute(DemoRequest request) { }
@@ -249,7 +249,7 @@ public sealed class MviCompositionDiagnosticTests
                 [MviFeature]
                 public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
                 {
-                    [MviHandle(typeof(DemoIntent.Go))]
+                    [MviHandle]
                     private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
                 }
             }
@@ -284,14 +284,14 @@ public sealed class MviCompositionDiagnosticTests
                 public abstract record DemoMutation : IMviMutation<DemoState> { public sealed record Step : DemoMutation; }
                 public sealed partial class DemoReducer : MviReducerBase<DemoState>
                 {
-                    [MviReduce(typeof(DemoMutation.Step))]
+                    [MviReduce]
                     private static DemoState Apply(DemoState state, DemoMutation.Step change) => state;
                 }
                 public sealed partial class DemoViewModel : MviViewModelBase<DemoState, DemoIntent> { }
                 [MviFeature]
                 public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
                 {
-                    [MviHandle(typeof(DemoIntent.Go))]
+                    [MviHandle]
                     private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
                 }
             }
@@ -317,7 +317,7 @@ public sealed class MviCompositionDiagnosticTests
         [MviFeature]
         public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
         {
-            [MviHandle(typeof(DemoIntent.Go))]
+            [MviHandle]
             private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
         }
         """;
@@ -359,7 +359,7 @@ public sealed class MviCompositionDiagnosticTests
             public sealed record DemoRequest : IMviRequest<DemoResponse>;
             public sealed partial class DemoReducer : MviReducerBase<DemoState>
             {
-                [MviReduce(typeof(DemoMutation.Step))]
+                [MviReduce]
                 private static DemoState Apply(DemoState state, DemoMutation.Step change) => state;
             }
             public sealed partial class DemoViewModel : MviViewModelBase<DemoState, DemoIntent> { }

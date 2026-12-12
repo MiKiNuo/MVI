@@ -7,7 +7,7 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.ResetPassword;
 [MviFeature]
 public sealed partial class ResetPasswordHandler(IAuthService auth, IMviMediator mediator) : MviIntentHandler<ResetPasswordState, ResetPasswordIntent>
 {
-    [MviHandle(typeof(ResetPasswordIntent.Submit))]
+    [MviHandle]
     private async ValueTask SubmitAsync(ResetPasswordIntent.Submit intent, IIntentContext<ResetPasswordState> context, CancellationToken cancellationToken)
     {
         // 守卫与 Started 在 Store 内同锁提交，所有入口都受到保护。
@@ -32,7 +32,7 @@ public sealed partial class ResetPasswordHandler(IAuthService auth, IMviMediator
             context.TryReduce(static state => state.IsBusy, new ResetPasswordMutation.Finished());
         }
     }
-    [MviHandle(typeof(ResetPasswordIntent.GoLogin))]
+    [MviHandle]
     private ValueTask GoLoginAsync(ResetPasswordIntent.GoLogin intent, IIntentContext<ResetPasswordState> context, CancellationToken token)
         => NavigateAsync(ShellPage.Login, context, token);
     private async ValueTask NavigateAsync(ShellPage page, IIntentContext<ResetPasswordState> context, CancellationToken token)

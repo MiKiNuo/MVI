@@ -26,7 +26,7 @@ public sealed record MedicationDetailsMutation(string Name) : IMviMutation<Medic
 /// <summary>纯粹更新不可变明细列表。</summary>
 public sealed partial class MedicationDetailsReducer : MviReducerBase<MedicationDetailsState>
 {
-    [MviReduce(typeof(MedicationDetailsMutation))]
+    [MviReduce]
     private static MedicationDetailsState Add(MedicationDetailsState state, MedicationDetailsMutation change)
         => state with { Names = state.Names.Add(change.Name) };
 }
@@ -36,7 +36,7 @@ public sealed partial class MedicationDetailsHandler(MviMediatorEndpoint endpoin
 {
     // 同一明细实例串行处理新增与事实发布，确保版本和名称来自同一次提交。
     private readonly SemaphoreSlim _operations = new(1, 1);
-    [MviHandle(typeof(MedicationDetailsIntent))]
+    [MviHandle]
     private async ValueTask AddAsync(MedicationDetailsIntent intent, IIntentContext<MedicationDetailsState> context, CancellationToken cancellationToken)
     {
         await _operations.WaitAsync(cancellationToken).ConfigureAwait(false);

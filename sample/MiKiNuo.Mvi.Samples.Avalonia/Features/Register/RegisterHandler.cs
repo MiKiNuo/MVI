@@ -7,7 +7,7 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Register;
 [MviFeature]
 public sealed partial class RegisterHandler(IAuthService auth, IMviMediator mediator) : MviIntentHandler<RegisterState, RegisterIntent>
 {
-    [MviHandle(typeof(RegisterIntent.Submit))]
+    [MviHandle]
     private async ValueTask SubmitAsync(RegisterIntent.Submit intent, IIntentContext<RegisterState> context, CancellationToken cancellationToken)
     {
         // 守卫与 Started 在 Store 内同锁提交，所有入口都受到保护。
@@ -32,7 +32,7 @@ public sealed partial class RegisterHandler(IAuthService auth, IMviMediator medi
             context.TryReduce(static state => state.IsBusy, new RegisterMutation.Finished());
         }
     }
-    [MviHandle(typeof(RegisterIntent.GoLogin))]
+    [MviHandle]
     private ValueTask GoLoginAsync(RegisterIntent.GoLogin intent, IIntentContext<RegisterState> context, CancellationToken token)
         => NavigateAsync(ShellPage.Login, context, token);
     private async ValueTask NavigateAsync(ShellPage page, IIntentContext<RegisterState> context, CancellationToken token)

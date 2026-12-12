@@ -112,14 +112,14 @@ public sealed class GeneratedFeatureTests
             public sealed record TestMutation(string Text) : IMviMutation<TestState>;
             public sealed partial class TestReducer : MviReducerBase<TestState>
             {
-                [MviReduce(typeof(TestMutation))]
+                [MviReduce]
                 private static TestState Apply(TestState state, TestMutation mutation)
                     => state with { Text = mutation.Text, Count = state.Count + 1 };
             }
             [MviFeature]
             public sealed partial class TestHandler : MviIntentHandler<TestState, TestIntent>
             {
-                [MviHandle(typeof(TestIntent))]
+                [MviHandle]
                 private static ValueTask SubmitAsync(TestIntent intent, IIntentContext<TestState> context, CancellationToken token)
                 { context.Reduce(new TestMutation(intent.Text + ":" + intent.Password)); return ValueTask.CompletedTask; }
             }

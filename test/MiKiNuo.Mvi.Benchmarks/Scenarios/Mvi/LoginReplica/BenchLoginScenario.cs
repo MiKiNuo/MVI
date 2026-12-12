@@ -27,7 +27,7 @@ public sealed record BenchLoginMutation(bool Busy) : IMviMutation<BenchLoginStat
 /// <summary>纯状态转换。</summary>
 public sealed partial class BenchLoginReducer : MviReducerBase<BenchLoginState>
 {
-    [MviReduce(typeof(BenchLoginMutation))]
+    [MviReduce]
     private static BenchLoginState Apply(BenchLoginState state, BenchLoginMutation mutation)
         => state with { Busy = mutation.Busy, Completed = state.Completed + (mutation.Busy ? 0 : 1) };
 }

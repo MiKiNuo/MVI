@@ -7,7 +7,7 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
 [MviFeature]
 public sealed partial class LoginHandler(IAuthService auth, IMviMediator mediator) : MviIntentHandler<LoginState, LoginIntent>
 {
-    [MviHandle(typeof(LoginIntent.Submit))]
+    [MviHandle]
     private async ValueTask SubmitAsync(LoginIntent.Submit intent, IIntentContext<LoginState> context, CancellationToken cancellationToken)
     {
         // 守卫与 Started 在 Store 内同锁提交，所有入口都受到保护。
@@ -32,10 +32,10 @@ public sealed partial class LoginHandler(IAuthService auth, IMviMediator mediato
             context.TryReduce(static state => state.IsBusy, new LoginMutation.Finished());
         }
     }
-    [MviHandle(typeof(LoginIntent.GoRegister))]
+    [MviHandle]
     private ValueTask GoRegisterAsync(LoginIntent.GoRegister intent, IIntentContext<LoginState> context, CancellationToken token)
         => NavigateAsync(ShellPage.Register, context, token);
-    [MviHandle(typeof(LoginIntent.GoResetPassword))]
+    [MviHandle]
     private ValueTask GoResetPasswordAsync(LoginIntent.GoResetPassword intent, IIntentContext<LoginState> context, CancellationToken token)
         => NavigateAsync(ShellPage.ResetPassword, context, token);
     private async ValueTask NavigateAsync(ShellPage page, IIntentContext<LoginState> context, CancellationToken token)

@@ -109,7 +109,7 @@ public partial IMviAsyncCommand SubmitCommand { get; }
 - ViewModel 不持有平台控件或其他组件实例，不直接调用业务 Service、Mediator 或其他组件，不修改 State 及其内部集合。
 - 操作通过 Command 或可写状态绑定产生 Intent。不得把业务流程藏进 getter、私有方法、其他 `partial` 文件或静态工具类。`static` 本身不保证纯度，也不是展示辅助方法的必要条件。
 
-V2 的 `MVI0200` 检查绑定声明，`MVI0021` 拦截部分可静态识别的跨 Store 访问。通过编译不代表满足上述全部约束。
+V2 的 `MVI0200` 检查绑定声明，`MVI0021` 拦截部分可静态识别的跨 Store 访问，`MVI0034` 与 `MVI0035` 拦截可静态确定的业务调用和草稿或状态修改。通过编译不代表满足上述全部约束。
 
 ### Handler 开发约束
 
@@ -119,13 +119,13 @@ Handler 编排业务，Store 持有组件的业务状态。评审时检查三件
 - **上下文只用于本次调用。** 可以像 [LoginHandler](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginHandler.cs) 那样把 `context` 传给 `NavigateAsync` 并返回其任务。不要把上下文存入实例或静态字段、属性。
 - **字段不保存业务进度。** 忙碌状态、错误信息等放在 State。Handler 可以持有注入的 Service 和 Mediator、不可变配置、同步锁及资源管理对象，不能持有其他组件的 Store 或 ViewModel。
 
-[ADR 0013](docs/adr/0013-handler-boundaries.md) 说明编译检查与人工评审的分工。新增检查尚未实现。
+[ADR 0013](docs/adr/0013-handler-boundaries.md) 说明编译检查与人工评审的分工。`MVI0031`–`MVI0033` 拦截可静态确定的 `async void`、任务丢弃以及上下文或业务任务留存；辅助方法是否暗中启动未等待的操作仍由评审核对。
 
 ### Reducer 开发约束
 
-每个 `[MviReduce]` 方法必须是静态同步方法，接收具体的 Mutation 并返回对应的 State。允许调用纯计算辅助方法，禁止依赖注入、异步操作、网络或数据库访问，也不得原地修改旧 State 及其内部对象。即使只给同名属性赋值，也由开发者显式编写转换规则。
+每个 `[MviReduce]` 方法必须是静态同步方法，声明具体的 Mutation 并返回对应的 State；需要旧值时保留 State 参数。允许调用纯计算辅助方法，禁止依赖注入、异步操作、网络或数据库访问，也不得原地修改旧 State 及其内部对象。即使只给同名属性赋值，也由开发者显式编写转换规则。
 
-目标设计允许不依赖旧值的方法省略旧 State 参数，例如恢复初始状态。当前 V2 生成器仍要求同时声明旧 State 和 Mutation。签名与示例见 [ADR 0023](docs/adr/0023-reducer-method-signatures.md)。
+不依赖旧值的方法可省略旧 State 参数，例如恢复初始状态。签名与示例见 [ADR 0023](docs/adr/0023-reducer-method-signatures.md)。
 
 ### 状态边界
 
@@ -255,7 +255,7 @@ public sealed class CounterReducer : IMviReducer<CounterState>
 }
 ```
 
-实际 Feature 可用 `[MviHandle]` 生成 Handler 分发、`[MviReduce]` 生成纯 Reducer 分发、`[MviBind]` 和 `[MviCommand]` 生成绑定。完整声明见 [LoginHandler](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginHandler.cs)、[LoginReducer](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginReducer.cs) 和 [LoginViewModel](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginViewModel.cs)。
+实际 Feature 可用 `[MviHandle]` 生成 Handler 分发、`[MviReduce]` 生成纯 Reducer 分发、`[MviBind]` 和 `[MviCommand]` 生成绑定。`[MviHandle]` 方法从具体 Intent 参数推导分发类型，可省略上下文和取消令牌，并返回 `void`、`Task` 或 `ValueTask`；`[MviReduce]` 方法可只接收具体 Mutation。完整声明见 [LoginHandler](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginHandler.cs)、[LoginReducer](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginReducer.cs) 和 [LoginViewModel](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginViewModel.cs)。
 
 ## Feature 组合与平台生命周期
 

@@ -125,6 +125,21 @@ public static class DiagnosticIdCatalog
     /// <summary>中介者调用的实际请求类型无法静态确定，且未声明具体消费契约。</summary>
     public const string MviCompositionRequestTypeUnknown = "MVI0030";
 
+    /// <summary>Handler 方法声明为 async void，框架无法等待。</summary>
+    public const string MviHandlerAsyncVoid = "MVI0031";
+
+    /// <summary>Handler 丢弃业务任务，框架会提前结束派发。</summary>
+    public const string MviHandlerTaskDiscarded = "MVI0032";
+
+    /// <summary>Handler 把上下文或业务任务保存到字段或属性。</summary>
+    public const string MviHandlerStateRetained = "MVI0033";
+
+    /// <summary>ViewModel 直接调用中介者、业务服务、I/O 入口或派发 Intent。</summary>
+    public const string MviViewModelBusinessCall = "MVI0034";
+
+    /// <summary>ViewModel 修改输入草稿或业务状态。</summary>
+    public const string MviViewModelStateMutation = "MVI0035";
+
     /// <summary>
     /// 获取全部已发布的诊断 ID 列表。
     /// 列表顺序与诊断类别（ARCH → DOC → CODE → MVI）保持一致，便于人工审查。
@@ -163,6 +178,11 @@ public static class DiagnosticIdCatalog
         MviCompositionConsumerInvalid,
         MviDiSingletonCapturesInstance,
         MviCompositionRequestTypeUnknown,
+        MviHandlerAsyncVoid,
+        MviHandlerTaskDiscarded,
+        MviHandlerStateRetained,
+        MviViewModelBusinessCall,
+        MviViewModelStateMutation,
         MviBindingDeclarationInvalid,
         MviPipelineDeclarationInvalid,
         MviFeatureDeclarationInvalid,

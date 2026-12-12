@@ -55,13 +55,13 @@ public abstract record MedicineSearchMutation : IMviMutation<MedicineSearchState
 /// <summary>只转换检索状态的纯函数集合。</summary>
 public sealed partial class MedicineSearchReducer : MviReducerBase<MedicineSearchState>
 {
-    [MviReduce(typeof(MedicineSearchMutation.Results))]
+    [MviReduce]
     private static MedicineSearchState Results(MedicineSearchState state, MedicineSearchMutation.Results change)
         => state with { Results = change.Items };
-    [MviReduce(typeof(MedicineSearchMutation.Started))]
+    [MviReduce]
     private static MedicineSearchState Start(MedicineSearchState state, MedicineSearchMutation.Started change)
         => state with { IsBusy = true, Error = null };
-    [MviReduce(typeof(MedicineSearchMutation.Finished))]
+    [MviReduce]
     private static MedicineSearchState Finish(MedicineSearchState state, MedicineSearchMutation.Finished change)
         => state with { IsBusy = false, CompletedSelections = state.CompletedSelections + (change.Success ? 1 : 0), Error = change.Error };
 }
@@ -70,13 +70,12 @@ public sealed partial class MedicineSearchReducer : MviReducerBase<MedicineSearc
 public sealed partial class MedicineSearchHandler(IMviMediator mediator) : MviIntentHandler<MedicineSearchState, MedicineSearchIntent>
 {
     private static readonly ImmutableArray<string> Catalog = ["演示药品甲", "演示药品乙"];
-    [MviHandle(typeof(MedicineSearchIntent.Search))]
-    private static ValueTask SearchAsync(MedicineSearchIntent.Search intent, IIntentContext<MedicineSearchState> context, CancellationToken cancellationToken)
+    [MviHandle]
+    private static void Search(MedicineSearchIntent.Search intent, IIntentContext<MedicineSearchState> context)
     {
         context.Reduce(new MedicineSearchMutation.Results([.. Catalog.Where(name => name.Contains(intent.Text, StringComparison.Ordinal))]));
-        return ValueTask.CompletedTask;
     }
-    [MviHandle(typeof(MedicineSearchIntent.Choose))]
+    [MviHandle]
     private async ValueTask ChooseAsync(MedicineSearchIntent.Choose intent, IIntentContext<MedicineSearchState> context, CancellationToken cancellationToken)
     {
         if (!context.TryReduce(state => !state.IsBusy && state.Results.Contains(intent.Name), new MedicineSearchMutation.Started())) return;

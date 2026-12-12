@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -22,11 +23,12 @@ internal static class MviMethodDispatch
             if (result.Source is not null) output.AddSource(result.Hint, SourceText.From(result.Source, Encoding.UTF8));
         });
     }
-    private static Result? Analyze(GeneratorSyntaxContext context, System.Threading.CancellationToken token, bool intent)
+    private static Result? Analyze(GeneratorSyntaxContext context, CancellationToken token, bool intent)
     {
         if (context.SemanticModel.GetDeclaredSymbol(context.Node, token) is not INamedTypeSymbol type) return null;
         string baseName = intent ? "MiKiNuo.Mvi.Runtime.MVI.Intent.MviIntentHandler`2" : "MiKiNuo.Mvi.Runtime.MVI.Reducer.MviReducerBase`1";
-        INamedTypeSymbol? definition = context.SemanticModel.Compilation.GetTypeByMetadataName(baseName);
+        var compilation = (CSharpCompilation)context.SemanticModel.Compilation;
+        INamedTypeSymbol? definition = compilation.GetTypeByMetadataName(baseName);
         INamedTypeSymbol? parent = type.BaseType;
         while (parent is not null && !SymbolEqualityComparer.Default.Equals(parent.OriginalDefinition, definition)) parent = parent.BaseType;
         if (parent is null) return null;
@@ -41,34 +43,95 @@ internal static class MviMethodDispatch
         string S(ITypeSymbol t) => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         ITypeSymbol state = parent.TypeArguments[0];
         string stateName = S(state);
-        ITypeSymbol input = intent ? parent.TypeArguments[1] : context.SemanticModel.Compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Abstractions.MVI.Mutation.IMviMutation`1")!.Construct(state);
-        var methods = new List<(IMethodSymbol Method, INamedTypeSymbol Input)>();
+        ITypeSymbol input = intent ? parent.TypeArguments[1] : compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Abstractions.MVI.Mutation.IMviMutation`1")!.Construct(state);
+        INamedTypeSymbol? contextDefinition = compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Runtime.MVI.Intent.IIntentContext`1");
+        INamedTypeSymbol? tokenType = compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
+        INamedTypeSymbol? taskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask");
         string attrName = intent ? "MiKiNuo.Mvi.Abstractions.MVI.Intent.MviHandleAttribute" : "MiKiNuo.Mvi.Abstractions.MVI.Reducer.MviReduceAttribute";
+        string messageName = intent ? "Intent" : "Mutation";
+        // 分发类型必须具体：抽象基类或接口参数会生成兜底分支，掩盖未注册的输入。
+        bool IsMessage(INamedTypeSymbol named)
+        {
+            if (named.TypeKind is not (TypeKind.Class or TypeKind.Struct) || named.IsAbstract) return false;
+            if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return false;
+            Conversion conversion = compilation.ClassifyConversion(named, input);
+            return conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing;
+        }
+        var methods = new List<Entry>();
+        var registered = new Dictionary<INamedTypeSymbol, IMethodSymbol>(SymbolEqualityComparer.Default);
+        int marked = 0;
         foreach (IMethodSymbol method in type.GetMembers().OfType<IMethodSymbol>())
         {
-            AttributeData? attr = method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attrName);
-            if (attr is null) continue;
-            if (attr.ConstructorArguments.Length != 1 || attr.ConstructorArguments[0].Value is not INamedTypeSymbol target) { Error(method, "缺少具体输入类型。"); continue; }
-            bool convertible = ((CSharpCompilation)context.SemanticModel.Compilation).ClassifyConversion(target, input).IsImplicit;
-            bool valid = convertible && !method.IsGenericMethod && method.Parameters.All(p => p.RefKind == RefKind.None);
+            if (!method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attrName)) continue;
+            marked++;
+            if (method.IsGenericMethod) { Error(method, "处理方法不能声明泛型参数。"); continue; }
+            if (method.IsAbstract) { Error(method, "处理方法必须提供实现。"); continue; }
+            bool valid = true;
+            INamedTypeSymbol? message = null;
+            bool hasState = false, hasContext = false, hasToken = false;
+            var arguments = new List<string>();
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                ITypeSymbol parameterType = parameter.Type;
+                if (parameter.RefKind != RefKind.None)
+                { Error(parameter, "处理方法参数不能使用 ref、out 或 in。"); valid = false; }
+                else if (parameterType is INamedTypeSymbol named && IsMessage(named))
+                {
+                    if (message is not null) { Error(parameter, $"处理方法只能声明一个具体 {messageName} 参数。"); valid = false; }
+                    else { message = named; arguments.Add("value"); }
+                }
+                else if (!intent && SymbolEqualityComparer.Default.Equals(parameterType, state))
+                {
+                    if (hasState) { Error(parameter, "Reduce 方法只能声明一个旧 State 参数。"); valid = false; }
+                    else { hasState = true; arguments.Add("state"); }
+                }
+                else if (intent && parameterType is INamedTypeSymbol namedContext && contextDefinition is not null
+                    && SymbolEqualityComparer.Default.Equals(namedContext.OriginalDefinition, contextDefinition))
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(namedContext.TypeArguments[0], state))
+                    { Error(parameter, $"上下文参数必须是 IIntentContext<{state.Name}>。"); valid = false; }
+                    else if (hasContext) { Error(parameter, "Handle 方法只能声明一个上下文参数。"); valid = false; }
+                    else { hasContext = true; arguments.Add("context"); }
+                }
+                else if (intent && SymbolEqualityComparer.Default.Equals(parameterType, tokenType))
+                {
+                    if (hasToken) { Error(parameter, "Handle 方法只能声明一个取消令牌参数。"); valid = false; }
+                    else { hasToken = true; arguments.Add("cancellationToken"); }
+                }
+                else
+                {
+                    Error(parameter, intent
+                        ? $"无法识别的参数“{parameter.Name}”：Handle 方法只能声明具体 Intent、IIntentContext<{state.Name}> 和 CancellationToken。"
+                        : $"无法识别的参数“{parameter.Name}”：Reduce 方法只能声明旧 State 和具体 Mutation。");
+                    valid = false;
+                }
+            }
+            if (message is null) { Error(method, $"处理方法缺少具体 {messageName} 参数，无法推导分发类型。"); valid = false; }
+            else if (registered.TryGetValue(message, out IMethodSymbol? first))
+            { Error(method, $"同一 {messageName} 类型“{message.Name}”已由方法“{first.Name}”注册，不能重复注册。"); valid = false; }
+            else registered.Add(message, method);
+            ReturnKind kind = ReturnKind.ValueTask;
             if (intent)
             {
-                valid &= method.Parameters.Length == 3
-                    && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, target)
-                    && method.Parameters[1].Type is INamedTypeSymbol c && c.OriginalDefinition.ToDisplayString() == "MiKiNuo.Mvi.Runtime.MVI.Intent.IIntentContext<TState>"
-                    && SymbolEqualityComparer.Default.Equals(c.TypeArguments[0], state)
-                    && method.Parameters[2].Type.ToDisplayString() == "System.Threading.CancellationToken"
-                    && method.ReturnType.ToDisplayString() == "System.Threading.Tasks.ValueTask";
+                ITypeSymbol returned = method.ReturnType;
+                if (returned.SpecialType == SpecialType.System_Void)
+                {
+                    if (method.IsAsync) { Error(method, "async void 无法让框架等待操作结束；请返回 Task 或 ValueTask。"); valid = false; }
+                    kind = ReturnKind.Void;
+                }
+                else if (SymbolEqualityComparer.Default.Equals(returned, taskType)) kind = ReturnKind.Task;
+                else if (SymbolEqualityComparer.Default.Equals(returned, valueTaskType)) kind = ReturnKind.ValueTask;
+                else { Error(method, "Handle 方法只能返回 void、Task 或 ValueTask。"); valid = false; }
             }
-            else valid &= method.IsStatic && method.Parameters.Length == 2
-                && SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, state)
-                && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, target)
-                && SymbolEqualityComparer.Default.Equals(method.ReturnType, state);
-            if (!valid) Error(method, intent ? "Handle 方法必须返回 ValueTask，参数为具体 Intent、IIntentContext<TState>、CancellationToken。" : "Reduce 方法必须为 static，参数为 State、IMviMutation<State> 的具体类型，返回 State。");
-            if (methods.Any(item => SymbolEqualityComparer.Default.Equals(item.Input, target))) Error(method, "同一输入不能注册多个处理方法。");
-            methods.Add((method, target));
+            else
+            {
+                if (!method.IsStatic) { Error(method, "Reduce 方法必须为 static。"); valid = false; }
+                if (!SymbolEqualityComparer.Default.Equals(method.ReturnType, state)) { Error(method, "Reduce 方法必须返回所属组件的 State。"); valid = false; }
+            }
+            if (valid) methods.Add(new Entry(method, message!, kind, arguments));
         }
-        if (methods.Count == 0) Error(type, "没有可用的类型化处理方法。");
+        if (marked == 0) Error(type, "没有可用的类型化处理方法。");
         string hint = type.ToDisplayString() + "." + entry + ".g.cs";
         if (errors.Count != 0) return new Result(hint, null, errors);
         var b = new StringBuilder("// <auto-generated />\n#nullable enable\n");
@@ -76,17 +139,36 @@ internal static class MviMethodDispatch
         b.AppendLine("/// <summary>类型化处理入口的生成实现。</summary>");
         b.Append(type.DeclaredAccessibility == Accessibility.Public ? "public" : "internal").Append(" partial class @").Append(type.Name).AppendLine("\n{");
         b.AppendLine("    /// <inheritdoc/>");
-        if (intent)
-            b.Append("    public override global::System.Threading.Tasks.ValueTask HandleAsync(").Append(S(input)).Append(" intent, global::MiKiNuo.Mvi.Runtime.MVI.Intent.IIntentContext<").Append(stateName).AppendLine("> context, global::System.Threading.CancellationToken cancellationToken)\n    {\n        cancellationToken.ThrowIfCancellationRequested();\n        return intent switch\n        {");
-        else b.Append("    public override ").Append(stateName).Append(" Reduce(").Append(stateName).Append(" state, ").Append(S(input)).AppendLine(" mutation) => mutation switch\n    {");
         // 先派生后基类，避免基类分支遮蔽更具体类型。
-        foreach (var m in methods.OrderByDescending(m => Depth(m.Input)))
-            b.Append("        ").Append(S(m.Input)).Append(" value => @").Append(m.Method.Name).Append(intent ? "(value, context, cancellationToken),\n" : "(state, value),\n");
-        b.AppendLine("        _ => throw new global::System.ArgumentException(\"未注册的输入类型。\"),");
-        b.AppendLine(intent ? "        };\n    }\n}" : "    };\n}");
+        var ordered = methods.OrderByDescending(m => Depth(m.Input)).ToArray();
+        if (intent)
+        {
+            b.Append("    public override global::System.Threading.Tasks.ValueTask HandleAsync(").Append(S(input)).Append(" intent, global::MiKiNuo.Mvi.Runtime.MVI.Intent.IIntentContext<").Append(stateName).AppendLine("> context, global::System.Threading.CancellationToken cancellationToken)\n    {\n        cancellationToken.ThrowIfCancellationRequested();\n        switch (intent)\n        {");
+            foreach (Entry m in ordered)
+            {
+                string call = "@" + m.Method.Name + "(" + string.Join(", ", m.Arguments) + ")";
+                b.Append("            case ").Append(S(m.Input)).AppendLine(" value:");
+                if (m.Kind == ReturnKind.Void) b.Append("                ").Append(call).AppendLine(";\n                return global::System.Threading.Tasks.ValueTask.CompletedTask;");
+                else if (m.Kind == ReturnKind.Task) b.Append("                return new global::System.Threading.Tasks.ValueTask(").Append(call).AppendLine(");");
+                else b.Append("                return ").Append(call).AppendLine(";");
+            }
+            b.AppendLine("            default:\n                throw new global::System.ArgumentException(\"未注册的输入类型。\");");
+            b.AppendLine("        }\n    }\n}");
+        }
+        else
+        {
+            b.Append("    public override ").Append(stateName).Append(" Reduce(").Append(stateName).Append(" state, ").Append(S(input)).AppendLine(" mutation) => mutation switch\n    {");
+            foreach (Entry m in ordered)
+                b.Append("        ").Append(S(m.Input)).Append(" value => @").Append(m.Method.Name).Append('(').Append(string.Join(", ", m.Arguments)).AppendLine("),");
+            b.AppendLine("        _ => throw new global::System.ArgumentException(\"未注册的输入类型。\"),");
+            b.AppendLine("    };\n}");
+        }
         return new Result(hint, b.ToString(), errors);
     }
     private static int Depth(INamedTypeSymbol type) { int depth = 0; for (var c = type.BaseType; c is not null; c = c.BaseType) depth++; return depth; }
+    private enum ReturnKind { Void, Task, ValueTask }
+    private sealed class Entry(IMethodSymbol method, INamedTypeSymbol input, ReturnKind kind, List<string> arguments)
+    { internal IMethodSymbol Method = method; internal INamedTypeSymbol Input = input; internal ReturnKind Kind = kind; internal List<string> Arguments = arguments; }
     private sealed class Result(string hint, string? source, List<Diagnostic> diagnostics)
     { internal string Hint = hint; internal string? Source = source; internal List<Diagnostic> Diagnostics = diagnostics; }
 }
