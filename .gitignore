@@ -70,3 +70,7 @@ mono_crash.*.json
 # 本地验证与 Python 检查器缓存
 /artifacts/
 __pycache__/
+/.scratch
+/docs
+/.archify
+GLOSSARY.md

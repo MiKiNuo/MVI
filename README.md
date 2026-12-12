@@ -2,6 +2,14 @@
 
 基于 .NET 10、R3、Source Generator 和编译期 DI 的组合式 MVI 框架，提供 Avalonia 与 Godot 平台适配。
 
+## V2 设计目标
+
+让开发者专注业务。新人照着一个小示例就能写出第一个组件，接手已有代码时也能看出操作从哪里发起、业务规则在哪里、谁能改变状态。
+
+- **少写重复代码。** 框架生成能唯一推导的绑定和分发代码，业务规则和状态转换由开发者显式编写。
+- **按需扩展。** 常见场景有清晰的默认写法。特殊需求可以局部扩展，不要求其他组件增加配置或理解扩展机制。
+- **让职责边界清楚可查。** 框架对能可靠识别的越界写法给出编译诊断，指出问题和正确的代码位置。不把复杂性从一个组件转移到另一个层或工具类。
+
 ## NuGet 发布
 
 推送 `v*.*.*` tag 后，GitHub Actions 自动构建、串行测试、打包并发布 NuGet。版本以 tag 去掉单个 `v` 前缀为准，例如 `v2.0.0` 发布 `2.0.0`，`v2.0.0-preview.4` 发布 `2.0.0-preview.4`。同次发布的六个包使用相同版本，发布前会验证包内容、符号、哈希和独立消费者。
@@ -41,6 +49,84 @@ View ← ViewModel ← States ← State ← Store + Reducer
 
 当前协议使用 `MviStore<TState, TIntent>`、`MviReducerBase<TState>` 和 `MviViewModelBase<TState, TIntent>`。不使用旧版三泛型 Store 或 EffectDispatcher 协议。
 
+### View 开发约束
+
+View 只声明布局、样式、属性绑定、事件与 Command 的对应关系、行为和子组件槽位。除平台必需的初始化及绑定接入外，不在 View 中手写事件处理方法，也不把交互逻辑拆到同一个 View 的其他 `partial` 文件中。
+
+例如，Avalonia 登录页的回车键和提交按钮复用同一个命令，无需在 View 中处理 `KeyDown` 或 `Click`：
+
+```xml
+<TextBox Text="{Binding UserName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+         mvi:MviEvents.EnterCommand="{Binding SubmitCommand}" />
+<Button Content="提交" Command="{Binding SubmitCommand}" />
+```
+
+- **平台已有能力优先。** 能用原生属性、样式或命令绑定表达的交互，直接声明。焦点全选、拖拽预览等额外行为由平台内置或自定义的 UI Behavior 实现，即使只用在一个页面也不写回 View。
+- **Behavior 只处理控件交互。** 可以保存拖拽起点等临时数据。向 ViewModel 提交输入只用绑定属性和 Command，不直接派发 Intent，不访问 Store、业务 Service、Mediator 或其他组件。Behavior 不加入组件树。
+- **框架管理订阅。** 平台适配和自定义 Behavior 将清理动作交给本次绑定。框架在换绑、离树或解绑时清理旧订阅，重新挂载后恢复绑定。验收时确认一次操作只触发一次命令，旧 ViewModel 不再收到事件。
+
+这些是组件开发和评审规则，不代表 V2 已提供所有平台行为或自动拦截全部违规写法。
+
+### 一次性界面动作（设计已确认，尚未实现）
+
+重新打开页面仍应显示的内容用 State。已有业务状态的变化足以触发动作时，Behavior 只响应绑定后的变化，不把首次回填当成新事件。例如，添加药品后可根据 `CompletedSelections` 的增加全选搜索文本，无需再为同一动作发送 UI Effect。
+
+无法从业务状态自然区分的临时动作使用 UI Effect。例如，连续两次保存成功都要显示提示，即使两次提交的业务数据相同。Handler 表达“保存成功”，View 声明行为绑定，Behavior 决定如何提示。View 和 ViewModel 不手写消费回调。
+
+同一个 UI Effect 可以触发多个 Behavior，每个有效绑定响应一次。框架先完成对应的 State 投影，再交付信号；状态未变化时不等待新的通知。需要等待控件布局时，由平台 Behavior 处理。框架统一报告 UI 异常，单个行为失败不影响其他行为或已提交的业务结果。
+
+UI Effect 仅在当前组件实例内生效。框架使用实例私有的 R3 事件流管理 UI 线程调度、订阅和释放，不缓存、不持久化、不回放。未挂载时错过的提示不补发。跨组件通信只走 Mediator，必须可靠保留的结果不能只通过 UI Effect 表达。
+
+### ViewModel 开发约束
+
+ViewModel 只描述界面能展示什么、能编辑什么、能发出哪些操作。优先用 `[MviBind]` 和 `[MviCommand]` 声明绑定。手写展示逻辑只允许只读计算属性和私有的纯展示辅助方法。构造、初始化和释放绑定不属于业务操作。
+
+| 要写的代码 | 放在哪里 |
+| --- | --- |
+| 输入草稿、状态投影、命令声明、按钮可用条件 | ViewModel |
+| 焦点、滚动、原生事件参数转换 | 平台原生能力、绑定适配或 UI Behavior |
+| 提交校验、防重复提交、异步调用、通过 Mediator 协调组件 | Handler |
+| 独立业务规则、网络或存储访问 | 由 Handler 调用的领域对象或 Service |
+| 从已提交数据推导业务值、根据 Mutation 生成新状态 | 分别放在 State 的只读属性和 Reducer 中 |
+
+例如，登录按钮可以根据草稿和忙碌状态决定是否可点。以下声明可替换 `LoginViewModel` 中原有的提交命令：
+
+```csharp
+public bool CanSubmit => !State.IsBusy && HasText(UserName) && HasText(Password);
+
+private static bool HasText(string value) => !string.IsNullOrWhiteSpace(value);
+
+[MviCommand(typeof(LoginIntent.Submit), nameof(UserName), nameof(Password),
+    CanExecuteProperty = nameof(CanSubmit))]
+public partial IMviAsyncCommand SubmitCommand { get; }
+```
+
+`CanSubmit` 只控制按钮可用性。即使其他入口绕过按钮，`LoginHandler` 也必须校验输入并防止重复提交。不要在 ViewModel 中另写 `SubmitAsync` 调用登录服务。
+
+**评审时逐项检查，任一项不满足就退回修改：**
+
+- 展示计算只读取草稿、状态投影和显式参数。同样的输入得到同样的结果，重复读取不写数据、不发消息、不触发 I/O。
+- ViewModel 不持有平台控件或其他组件实例，不直接调用业务 Service、Mediator 或其他组件，不修改 State 及其内部集合。
+- 操作通过 Command 或可写状态绑定产生 Intent。不得把业务流程藏进 getter、私有方法、其他 `partial` 文件或静态工具类。`static` 本身不保证纯度，也不是展示辅助方法的必要条件。
+
+V2 的 `MVI0200` 检查绑定声明，`MVI0021` 拦截部分可静态识别的跨 Store 访问。通过编译不代表满足上述全部约束。
+
+### Handler 开发约束
+
+Handler 编排业务，Store 持有组件的业务状态。评审时检查三件事：
+
+- **业务任务有明确的完成时间。** 使用 `await` 等待异步工作，或直接返回代表完整操作的任务。不要用 `async void` 或 `_ = LoginAsync(...)` 让登录在派发结束后继续运行。
+- **上下文只用于本次调用。** 可以像 [LoginHandler](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginHandler.cs) 那样把 `context` 传给 `NavigateAsync` 并返回其任务。不要把上下文存入实例或静态字段、属性。
+- **字段不保存业务进度。** 忙碌状态、错误信息等放在 State。Handler 可以持有注入的 Service 和 Mediator、不可变配置、同步锁及资源管理对象，不能持有其他组件的 Store 或 ViewModel。
+
+[ADR 0013](docs/adr/0013-handler-boundaries.md) 说明编译检查与人工评审的分工。新增检查尚未实现。
+
+### Reducer 开发约束
+
+每个 `[MviReduce]` 方法必须是静态同步方法，接收具体的 Mutation 并返回对应的 State。允许调用纯计算辅助方法，禁止依赖注入、异步操作、网络或数据库访问，也不得原地修改旧 State 及其内部对象。即使只给同名属性赋值，也由开发者显式编写转换规则。
+
+目标设计允许不依赖旧值的方法省略旧 State 参数，例如恢复初始状态。当前 V2 生成器仍要求同时声明旧 State 和 Mutation。签名与示例见 [ADR 0023](docs/adr/0023-reducer-method-signatures.md)。
+
 ### 状态边界
 
 业务状态由 Store 持有。`CurrentState` 提供最近提交的快照，`States` 是不暴露写入能力的 R3 `Observable<TState>`；新订阅者取得最近已发布状态。框架不深拷贝 State，调用方必须保证整个对象图不会被原地修改。
@@ -49,7 +135,7 @@ View ← ViewModel ← States ← State ← Store + Reducer
 
 分析器 **MVI0204** 对 State 公开 setter、可写字段及常见可变集合发出警告。该检查不证明任意对象图深度不可变，也不保证 Reducer 无副作用；只读集合接口背后的可变对象、自定义方法和嵌套对象仍需业务约束及测试。
 
-样例中的 `UserName`、`Password` 是 ViewModel 本地输入草稿，并非 Store 业务状态。提交命令捕获草稿构造 Intent；标记 `Sensitive = true` 的字符串草稿会在提交时清空，但这不等于擦除托管内存中的字符串。需要可回放的逐键编辑时，应显式声明对应 Intent 和状态投影，不能直接修改 State。
+样例中的 `UserName`、`Password` 是 ViewModel 本地输入草稿，并非 Store 业务状态。当前 V2 的生成命令构造 Intent 后、调用 `DispatchAsync` 前就会清空标记 `Sensitive = true` 的字符串草稿，即使 Store 随后拒绝接纳。清空草稿不等于擦除托管内存中的字符串。需要可回放的逐键编辑时，应显式声明对应 Intent 和状态投影，不能直接修改 State。
 
 ### 并发、取消和释放
 
@@ -61,15 +147,47 @@ View ← ViewModel ← States ← State ← Store + Reducer
 - Handler 返回后 Context 失效。调用方取消时仍允许 Handler 在 `finally` 中提交清理 Mutation；Store 停止后拒绝继续提交。
 - `DisposeAsync` 停止准入、取消尚未执行的通知并等待在途工作真正结束。接纳不等于终态必达；Handler 不得等待同一 Store 的排队通知完成或等待自身 Store 释放。无法强制终止不响应取消的服务；宿主关闭时应异步等待，不在 UI 线程调用 `.Wait()` 或 `.Result`。
 
+### Intent 并发策略（设计已确认，尚未实现）
+
+Handler 声明并发策略，框架负责调度。默认允许并发（`Parallel`）。重复登录可用 `Drop` 拒绝新操作，连续检索可用 `Latest` 取消旧操作并阻止过期结果提交，逐条添加明细可用 `Sequential` 按接纳顺序串行执行。
+
+默认按 Intent 类型分别调度。需要互斥的不同操作可在同一组件实例内声明为一组。同组策略冲突时编译报错。框架不自动修改 `State.IsBusy`。示例和适用边界见 [ADR 0014](docs/adr/0014-intent-concurrency.md)。
+
+生成的 Command 将沿用 Handler 的策略，不在 ViewModel 重复配置。只有 `Drop` 在执行期间联动禁用同组命令。所有策略都保留显式的 `CanExecute` 条件。View 可绑定只读的 `SubmitCommand.IsRunning` 显示登录进度，不必为加载动画新增业务状态。当前 V2 仍会阻止同一异步命令重复执行，迁移时需要防重的操作应显式声明 `Drop`，见 [ADR 0015](docs/adr/0015-command-concurrency.md)。
+
+### 命令接纳与输入快照（设计已确认，尚未实现）
+
+所有并发策略都在提交时捕获输入。命令被接纳后才清空声明需要清理的草稿，不覆盖提交后的新输入。未接纳时保留草稿，接纳后业务失败不自动恢复密码。排队的 Intent 使用提交时的输入，Handler 执行时仍须依据当前业务状态判断操作是否允许。程序调用必须能区分未接纳与执行完成，见 [ADR 0016](docs/adr/0016-command-admission.md)。
+
+目标接口 `IMviAsyncCommand.ExecuteAsync` 和 `Store.DispatchAsync` 将统一返回 `ValueTask<MviExecutionResult>`。`Completed` 表示处理流程正常完成，不保证业务成功。`CannotExecute` 表示命令条件不满足，`Dropped` 表示并发策略拒绝本次操作，`ShortCircuited` 表示中间件主动结束流程，Handler 未执行。取消和异常不转成枚举值。当前两个接口仍返回 `ValueTask`，迁移要求见 [ADR 0017](docs/adr/0017-execution-result.md)。
+
+### Middleware 开发约束
+
+Middleware 负责日志、耗时统计、通用权限检查和通用参数校验。登录校验、处方规则等具体业务交给 Handler 或其调用的领域服务，并发策略由框架执行。
+
+当前 V2 已支持 Middleware 不调用 `nextStep()` 而提前返回，但仍向其提供可提交 Mutation 的 `IIntentContext<TState>`。目标设计改用只读的 `IMviMiddlewareContext<TState>`。框架自动识别正常短路并返回 `ShortCircuited`，不要求中间件手写执行结果。只读接口和短路结果尚未实现，见 [ADR 0018](docs/adr/0018-middleware-boundaries.md)。
+
+异常处理的目标规则是：Middleware 可以观察下游异常，不能把失败改成正常完成或短路。非关键日志、统计故障可在中间件内部捕获并报告，未处理的自身异常正常传播。如果登录服务和后续日志记录都失败，调用方收到原始登录异常，框架另行报告日志异常。当前 V2 仍允许中间件消化下游异常，迁移要求见 [ADR 0019](docs/adr/0019-middleware-exceptions.md)。
+
 ### 绑定就绪与错误观察
 
 没有自定义构造函数时，生成器负责初始化 ViewModel。自定义构造函数须在自身依赖和字段就绪后调用一次 `InitializeBindings()`；生成工厂返回前会调用 `VerifyBindingsInitialized()`，手工构造也可调用它检查。该检查不等待 UI 首次投影；遗漏初始化时，生成 command 的 getter 会明确抛错，而不是返回 null。
 
-`DispatchFailed` 在派发失败的执行线程通知，事件参数只保留 `Exception` 和 `IntentType`，不再保留原始 `Intent`；使用旧事件参数的调用方需迁移到类型标识。正常取消不触发失败事件，显式异步调用仍保留取消。`Command.UnhandledException` 仍在 UI 上通知且不保存参数；两种错误事件都隔离观察者异常，避免遮蔽原始故障。`Exception.Message`、`Data` 和内部异常不保证脱敏，不能直接视为安全日志内容。
+当前 V2 的 `DispatchFailed` 在派发失败的执行线程通知，事件参数只保留 `Exception` 和 `IntentType`，不再保留原始 `Intent`；使用旧事件参数的调用方需迁移到类型标识。正常取消不触发失败事件，显式异步调用仍保留取消。`Command.UnhandledException` 仍在 UI 上通知且不保存参数；两种错误事件都隔离观察者异常，避免遮蔽原始故障。`Exception.Message`、`Data` 和内部异常不保证脱敏，不能直接视为安全日志内容。
 
 同一 command 尚未执行的 `CanExecuteChanged` 投递会合并，回调读取当时的可执行状态；State 发布及完整投影不合并、不跳过。生成的事件 adapter 使用程序集独立的内部命名空间，本程序集自动导入，继续使用 `control.ToEventSource().EventName`，不要依赖生成类型的完整名称。
 
-命令启动或结束时，`CanExecuteChanged` 投递失败会交给 R3 全局异常处理器。`ExecuteAsync` 仍返回业务执行的成功、原始异常或取消。平台 `Execute` 报告业务异常时，如果 `UnhandledException` 也无法投递，R3 会收到包含业务异常和投递异常的 `AggregateException`。
+命令启动或结束时，`CanExecuteChanged` 投递失败会交给 R3 全局异常处理器，不改变 `ExecuteAsync` 的完成、异常或取消结果。平台 `Execute` 报告业务异常时，如果 `UnhandledException` 也无法投递，R3 会收到包含业务异常和投递异常的 `AggregateException`。
+
+### 统一错误流（设计已确认，尚未实现）
+
+应用宿主将通过当前 MVI 应用实例的 `app.Errors` 集中观察异常。这个只读的 R3 `Observable<MviError>` 将异常作为普通数据发布，不缓存、不回放，应用实例释放时结束。同一条流串行通知观察者，不自动切换到 UI 线程。需要更新界面时，订阅方须显式切换线程。
+
+同一次故障沿调用链传播时只报告一次，显式异步调用方仍能捕获原始异常。次要异常单独报告。正常取消、并发拒绝和正常短路不产生错误报告。报告不附带输入内容，宿主写日志前仍须对异常本身脱敏，见 [ADR 0020](docs/adr/0020-application-error-stream.md)。
+
+迁移时移除 `Store.Errors`、`DispatchFailed` 和 `Command.UnhandledException`，不保留兼容层。订阅和迁移规则见 [ADR 0021](docs/adr/0021-error-stream-lifecycle.md)。
+
+应用宿主自动注入错误流。独立使用 Store 或 Command 时，可以手动创建并共享 `MviErrorStream`，也可以省略 `errorStream` 参数。省略时，显式异步调用仍传播原始异常，无人等待的后台异常交给 R3 全局异常处理器兜底。错误流由创建方释放，见 [ADR 0022](docs/adr/0022-standalone-error-stream.md)。
 
 ## 项目结构
 
