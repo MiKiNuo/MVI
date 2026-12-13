@@ -7,6 +7,9 @@ public interface IIntentContext<TState> where TState : IMviState
 {
     /// <summary>获取最近一次已提交的状态快照，不是 ViewModel 的投影。</summary>
     public TState State { get; }
+    /// <summary>向当前组件的有效界面绑定发送一次性结果；无界面时丢弃。</summary>
+    /// <param name="effect">与平台无关的结果。</param>
+    public void Emit(object effect) { }
     /// <summary>通过纯 Reducer 提交一次状态变化。</summary>
     /// <param name="mutation">与本状态匹配的变化。</param>
     /// <exception cref="InvalidOperationException">处理方法已返回，上下文已失效。</exception>
