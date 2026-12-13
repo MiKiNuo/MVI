@@ -32,18 +32,6 @@ public sealed partial class MviDiContainerGenerator : IIncrementalGenerator
             .Select(static (service, _) => service!)
             .WithTrackingName("MviDiServices");
 
-        IncrementalValuesProvider<INamedTypeSymbol> featureHandlers = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                "MiKiNuo.Mvi.Abstractions.DI.MviFeatureAttribute",
-                static (node, _) => node is ClassDeclarationSyntax,
-                static (syntaxContext, _) => (INamedTypeSymbol)syntaxContext.TargetSymbol);
-
-        IncrementalValuesProvider<INamedTypeSymbol> compositionDeclarations = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                "MiKiNuo.Mvi.Abstractions.DI.MviCompositionAttribute",
-                static (node, _) => node is ClassDeclarationSyntax,
-                static (syntaxContext, _) => (INamedTypeSymbol)syntaxContext.TargetSymbol);
-
         // 定向候选管线：只收集带基类/接口列表的类，替代逐次全编译类枚举（Reducer / ViewModel / Middleware 的候选来源）。
         IncrementalValuesProvider<INamedTypeSymbol> componentCandidates = context.SyntaxProvider
             .CreateSyntaxProvider(
@@ -53,41 +41,14 @@ public sealed partial class MviDiContainerGenerator : IIncrementalGenerator
             .Where(static symbol => symbol is not null)
             .Select(static (symbol, _) => symbol!);
 
-        IncrementalValueProvider<(
-            ((System.Collections.Immutable.ImmutableArray<Models.DiServiceInfo> Services,
-            System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> Handlers) ServiceAndHandlers,
-            System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> Components) Features,
-            (System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> Compositions,
-            Compilation Compilation) Runtime)> combined =
-            services.Collect()
-                .Combine(featureHandlers.Collect())
-                .Combine(componentCandidates.Collect())
-                .Combine(compositionDeclarations.Collect().Combine(context.CompilationProvider));
-
+        var combined = services.Collect().Combine(componentCandidates.Collect()).Combine(context.CompilationProvider);
         context.RegisterSourceOutput(combined, static (productionContext, payload) =>
         {
-            System.Collections.Immutable.ImmutableArray<Models.DiServiceInfo> discoveredServices = payload.Features.ServiceAndHandlers.Services;
-            System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> handlerSymbols = payload.Features.ServiceAndHandlers.Handlers;
-            System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> componentSymbols = payload.Features.Components;
-            System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> compositionSymbols = payload.Runtime.Compositions;
-            Compilation compilation = payload.Runtime.Compilation;
+            var ((discoveredServices, componentSymbols), compilation) = payload;
+            var features = FeatureAnalysis.CollectFeatures(componentSymbols, productionContext);
+            if (discoveredServices.IsDefaultOrEmpty && features.Count == 0) return;
 
-            IReadOnlyList<Models.MviFeatureInfo> features = FeatureAnalysis.CollectFeatures(
-                handlerSymbols,
-                componentSymbols.IsDefaultOrEmpty
-                    ? System.Array.Empty<INamedTypeSymbol>()
-                    : componentSymbols,
-                productionContext);
-
-            if (discoveredServices.IsDefaultOrEmpty && features.Count == 0 && compositionSymbols.IsDefaultOrEmpty) return;
-
-            IReadOnlyList<Models.CompositionInfo> compositions = CompositionAnalysis.CollectCompositions(
-                compositionSymbols.IsDefaultOrEmpty
-                    ? System.Array.Empty<INamedTypeSymbol>()
-                    : compositionSymbols,
-                features,
-                compilation,
-                productionContext);
+            var compositions = CompositionAnalysis.CollectCompositions(features, compilation, productionContext);
 
             IReadOnlyList<Models.DiServiceInfo> serviceRegistrations = discoveredServices.IsDefaultOrEmpty
                 ? System.Array.Empty<Models.DiServiceInfo>()
@@ -106,14 +67,6 @@ public sealed partial class MviDiContainerGenerator : IIncrementalGenerator
             productionContext.AddSource(
                 "GeneratedMviContainer.g.cs",
                 SourceText.From(source, Encoding.UTF8));
-
-            string? handlesSource = Emission.GenerateCompositionHandlesSource(compositions);
-            if (handlesSource is not null)
-            {
-                productionContext.AddSource(
-                    "GeneratedMviCompositions.g.cs",
-                    SourceText.From(handlesSource, Encoding.UTF8));
-            }
         });
     }
 }

@@ -18,9 +18,9 @@ public sealed class GeneratedFeatureTests
                 public static async System.Threading.Tasks.Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var composition = await container.CreateTestCompositionAsync();
-                    composition.Test.ViewModel.VerifyBindingsInitialized();
-                    return composition.Test.ViewModel.SubmitCommand != null;
+                    await using var composition = await container.CreateTestComponentAsync();
+                    composition.ViewModel.VerifyBindingsInitialized();
+                    return composition.ViewModel.SubmitCommand != null;
                 }
             }
             """;
@@ -50,9 +50,9 @@ public sealed class GeneratedFeatureTests
                 public static async System.Threading.Tasks.Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var composition = await container.CreateTestCompositionAsync();
-                    composition.Test.ViewModel.VerifyBindingsInitialized();
-                    return composition.Test.ViewModel.Observed;
+                    await using var composition = await container.CreateTestComponentAsync();
+                    composition.ViewModel.VerifyBindingsInitialized();
+                    return composition.ViewModel.Observed;
                 }
             }
             """;
@@ -78,7 +78,7 @@ public sealed class GeneratedFeatureTests
                 public static async System.Threading.Tasks.Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    try { await container.CreateTestCompositionAsync(); return false; }
+                    try { await container.CreateTestComponentAsync(); return false; }
                     catch (System.InvalidOperationException e)
                     {
                         return e.Message.Contains("InitializeBindings") && FeatureTest.TestViewModel.GetterRejected
@@ -116,13 +116,13 @@ public sealed class GeneratedFeatureTests
                 private static TestState Apply(TestState state, TestMutation mutation)
                     => state with { Text = mutation.Text, Count = state.Count + 1 };
             }
-            [MviFeature]
             public sealed partial class TestHandler : MviIntentHandler<TestState, TestIntent>
             {
                 [MviHandle]
                 private static ValueTask SubmitAsync(TestIntent intent, IIntentContext<TestState> context, CancellationToken token)
                 { context.Reduce(new TestMutation(intent.Text + ":" + intent.Password)); return ValueTask.CompletedTask; }
             }
+            [MviComponent]
             public sealed partial class TestViewModel : MviViewModelBase<TestState, TestIntent>
             {
                 [MviBind] public partial string Text { get; set; }
@@ -130,8 +130,6 @@ public sealed class GeneratedFeatureTests
                 [MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]
                 public partial IMviAsyncCommand SubmitCommand { get; }
             }
-            [MviComposition(typeof(TestHandler))]
-            public sealed partial class TestComposition { }
         }
         """;
     /// <summary>所有新契约和构造函数在同一编译轮次成立。</summary>
@@ -149,15 +147,15 @@ public sealed class GeneratedFeatureTests
                 public static async System.Threading.Tasks.Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var first = await container.CreateTestCompositionAsync();
-                    await using var second = await container.CreateTestCompositionAsync();
-                    first.Test.ViewModel.Text = "alpha";
-                    first.Test.ViewModel.Password = "captured";
-                    await first.Test.ViewModel.SubmitCommand.ExecuteAsync(null);
-                    return first.Test.ViewModel.State.Text == "alpha:captured"
-                        && first.Test.ViewModel.Password == ""
-                        && second.Test.ViewModel.State.Count == 0
-                        && first.Test.Id != second.Test.Id;
+                    await using var first = await container.CreateTestComponentAsync();
+                    await using var second = await container.CreateTestComponentAsync();
+                    first.ViewModel.Text = "alpha";
+                    first.ViewModel.Password = "captured";
+                    await first.ViewModel.SubmitCommand.ExecuteAsync(null);
+                    return first.ViewModel.State.Text == "alpha:captured"
+                        && first.ViewModel.Password == ""
+                        && second.ViewModel.State.Count == 0
+                        && first.Id != second.Id;
                 }
             }
             """;
@@ -175,7 +173,7 @@ public sealed class GeneratedFeatureTests
             """;
         // 单独验证 ViewModel：两个默认 ViewModel 对同一 Feature 本就应由 DI 报歧义。
         var (result, success) = GeneratorTestHost.RunGeneratorAndCompile<MviViewModelGenerator>(source
-            .Replace("[MviFeature]", "")
+            .Replace("[MviComponent]", "")
             .Replace("public sealed partial class TestHandler : MviIntentHandler<TestState, TestIntent>", "public abstract partial class TestHandler : MviIntentHandler<TestState, TestIntent>")
             .Replace("public sealed partial class TestReducer : MviReducerBase<TestState>", "public abstract partial class TestReducer : MviReducerBase<TestState>"), GeneratorTestHost.FrameworkReferences);
         await Assert.That(result.GeneratedTrees.Length).IsEqualTo(2);
@@ -214,12 +212,12 @@ public sealed class GeneratedFeatureTests
                 public static async System.Threading.Tasks.Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var composition = await container.CreateTestCompositionAsync();
-                    composition.Test.ViewModel.Text = "alpha";
-                    composition.Test.ViewModel.Password = "captured";
-                    await composition.Test.ViewModel.SubmitCommand.ExecuteAsync(null);
-                    return composition.Test.ViewModel.State.Text == "alpha:captured"
-                        && composition.Test.ViewModel.Password == "";
+                    await using var composition = await container.CreateTestComponentAsync();
+                    composition.ViewModel.Text = "alpha";
+                    composition.ViewModel.Password = "captured";
+                    await composition.ViewModel.SubmitCommand.ExecuteAsync(null);
+                    return composition.ViewModel.State.Text == "alpha:captured"
+                        && composition.ViewModel.Password == "";
                 }
             }
             """;
@@ -276,10 +274,10 @@ public sealed class GeneratedFeatureTests
                 public static async System.Threading.Tasks.Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var composition = await container.CreateTestCompositionAsync();
-                    composition.Test.ViewModel.Text = "draft";
-                    await composition.Test.ViewModel.SubmitCommand.ExecuteAsync("clicked");
-                    return composition.Test.ViewModel.State.Text == "clicked" && composition.Test.ViewModel.Text == "draft";
+                    await using var composition = await container.CreateTestComponentAsync();
+                    composition.ViewModel.Text = "draft";
+                    await composition.ViewModel.SubmitCommand.ExecuteAsync("clicked");
+                    return composition.ViewModel.State.Text == "clicked" && composition.ViewModel.Text == "draft";
                 }
             }
             """;

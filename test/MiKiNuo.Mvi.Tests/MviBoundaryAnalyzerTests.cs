@@ -268,17 +268,15 @@ public sealed class MviBoundaryAnalyzerTests
                 [MviReduce]
                 private static DemoState Step(DemoState state, DemoMutation change) => state;
             }
-            [MviFeature]
             public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
             {
                 //HANDLER
             }
+            [MviComponent]
             public sealed partial class DemoViewModel : MviViewModelBase<DemoState, DemoIntent>
             {
                 //VIEWMODEL
             }
-            [MviComposition(typeof(DemoHandler))]
-            public sealed partial class DemoComposition { }
         }
         """;
 }

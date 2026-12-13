@@ -67,7 +67,6 @@ public sealed partial class MedicineSearchReducer : MviReducerBase<MedicineSearc
         => state with { IsBusy = false, CompletedSelections = state.CompletedSelections + (change.Success ? 1 : 0), Error = change.Error };
 }
 /// <summary>独立宿主和嵌套组合共用同一处理器，只依赖通信契约。</summary>
-[MviFeature]
 public sealed partial class MedicineSearchHandler(IMviMediator mediator) : MviIntentHandler<MedicineSearchState, MedicineSearchIntent>
 {
     private static readonly ImmutableArray<string> Catalog = ["演示药品甲", "演示药品乙"];

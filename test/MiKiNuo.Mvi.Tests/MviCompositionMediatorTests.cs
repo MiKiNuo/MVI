@@ -2,7 +2,7 @@ namespace MiKiNuo.Mvi.Tests;
 
 using MiKiNuo.Mvi.Runtime.MVI.Mediator;
 using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
-using MiKiNuo.Mvi.Samples.Avalonia.Composition;
+using MiKiNuo.Mvi.Runtime.MVI.Composition;
 
 /// <summary>验证组合范围内的请求与通知。</summary>
 public sealed class MviCompositionMediatorTests
@@ -109,8 +109,8 @@ public sealed class MviCompositionMediatorTests
         });
         scope.Bind<Query>(sender.InstanceId, target.InstanceId);
         Task<string>? waiting = sendBeforeAttach ? sender.SendAsync(new Query()).AsTask() : null;
-        using var app = new GeneratedMviContainer();
-        await using var feature = await app.CreateMedicineSearchInstanceAsync(target);
+        await using MviFeatureInstance feature = new(target.InstanceId, [target]);
+        target.AttachTo(feature);
         await feature.Own(dependency);
         waiting ??= sender.SendAsync(new Query()).AsTask();
         Task closing = feature.DisposeAsync().AsTask();

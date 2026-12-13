@@ -32,7 +32,6 @@ public sealed partial class PrescriptionWorkspaceReducer : MviReducerBase<Prescr
         => change.Change.Version > state.Version ? new(change.Change.Name, change.Change.Version) : state;
 }
 /// <summary>通过范围内通知接纳本地摘要更新。</summary>
-[MviFeature]
 public sealed partial class PrescriptionWorkspaceHandler : MviIntentHandler<PrescriptionWorkspaceState, MedicineAdded>
 {
     [MviRouteHandler]

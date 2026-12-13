@@ -18,6 +18,7 @@ using TUnit.Assertions;
 using TUnit.Core;
 namespace MiKiNuo.Mvi.Tests;
 /// <summary>使用真实 Headless 控件和路由事件验证绑定生命周期。</summary>
+[NotInParallel("AvaloniaHeadless")]
 public sealed class AvaloniaBindingTests
 {
     /// <summary>明细提示随当前视图生效，重挂只恢复列表。</summary>
@@ -26,8 +27,8 @@ public sealed class AvaloniaBindingTests
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApp));
         using GeneratedMviContainer container = new();
-        await using var first = await container.CreatePrescriptionCompositionAsync();
-        await using var second = await container.CreatePrescriptionCompositionAsync();
+        await using var first = await container.CreatePrescriptionWorkspaceComponentAsync();
+        await using var second = await container.CreatePrescriptionWorkspaceComponentAsync();
         bool result = await session.Dispatch(async () =>
         {
             MedicationDetailsView view = new();
@@ -35,8 +36,8 @@ public sealed class AvaloniaBindingTests
             window.Show();
             try
             {
-                var original = first.MedicationDetails.ViewModel;
-                var current = second.MedicationDetails.ViewModel;
+                var original = first.Children.OfType<IMviComponent<MedicationDetailsViewModel>>().Single().ViewModel;
+                var current = second.Children.OfType<IMviComponent<MedicationDetailsViewModel>>().Single().ViewModel;
                 view.Bind(original, container);
                 var prompt = view.GetLogicalDescendants().OfType<TextBlock>().First();
                 var list = view.GetLogicalDescendants().OfType<ListBox>().Single();

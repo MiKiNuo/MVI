@@ -259,14 +259,12 @@ public sealed class MviMethodDispatchTests
             {
                 //REDUCER
             }
-            [MviFeature]
             public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
             {
                 //HANDLER
             }
+            [MviComponent]
             public sealed partial class DemoViewModel : MviViewModelBase<DemoState, DemoIntent> { }
-            [MviComposition(typeof(DemoHandler))]
-            public sealed partial class DemoComposition { }
         }
         """;
 
@@ -311,7 +309,6 @@ public sealed class MviMethodDispatchTests
                 [MviReduce]
                 private static ProbeState Reset(ProbeMutation.Reset _) => ProbeState.Initial;
             }
-            [MviFeature]
             public sealed partial class ProbeHandler : MviIntentHandler<ProbeState, ProbeIntent>
             {
                 public static readonly TaskCompletionSource<bool> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -352,9 +349,8 @@ public sealed class MviMethodDispatchTests
                 // 未标记方法不参与分发。
                 private void NeverRegistered(ProbeIntent.Unhandled intent, IIntentContext<ProbeState> context) => context.Reduce(new ProbeMutation.Step("unhandled"));
             }
+            [MviComponent]
             public sealed partial class ProbeViewModel : MviViewModelBase<ProbeState, ProbeIntent> { }
-            [MviComposition(typeof(ProbeHandler))]
-            public sealed partial class ProbeComposition { }
             public sealed class RecordingContext : IIntentContext<ProbeState>
             {
                 public int Reductions;
@@ -368,8 +364,8 @@ public sealed class MviMethodDispatchTests
             public static async Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var composition = await container.CreateProbeCompositionAsync();
-                    var model = composition.Probe.ViewModel;
+                    await using var composition = await container.CreateProbeComponentAsync();
+                    var model = composition.ViewModel;
                     var dispatcher = model.GetIntentDispatcher();
 
                     await dispatcher.DispatchAsync(new ProbeIntent.Fast("fast"));

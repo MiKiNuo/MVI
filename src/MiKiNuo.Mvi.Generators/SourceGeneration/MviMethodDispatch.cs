@@ -198,7 +198,7 @@ internal static class MviMethodDispatch
         return new Result(hint, b.ToString(), errors);
     }
     private static int Depth(INamedTypeSymbol type) { int depth = 0; for (var c = type.BaseType; c is not null; c = c.BaseType) depth++; return depth; }
-    internal static bool IsDirectRoute(AttributeData attribute) => attribute.ConstructorArguments.Length == 0 &&
+    internal static bool IsDirectRoute(AttributeData attribute) =>
         attribute.AttributeClass?.ToDisplayString() == "MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviRouteHandlerAttribute";
 
     internal static ITypeSymbol? RequestResponse(INamedTypeSymbol? message) => message?.AllInterfaces.FirstOrDefault(contract =>

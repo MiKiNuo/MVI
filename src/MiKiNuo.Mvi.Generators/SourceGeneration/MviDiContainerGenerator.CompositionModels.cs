@@ -10,7 +10,7 @@ public sealed partial class MviDiContainerGenerator
     internal static partial class Models
     {
         /// <summary>
-        /// 表示一个 [MviComposition] 声明的组合装配模型。
+        /// 表示组件树的组合装配模型。
         /// </summary>
         public sealed class CompositionInfo
         {
@@ -18,22 +18,16 @@ public sealed partial class MviDiContainerGenerator
             /// 初始化组合装配模型。
             /// </summary>
             /// <param name="name">组合名称（声明类名）。</param>
-            /// <param name="typeName">组合句柄类型完整限定名。</param>
-            /// <param name="namespaceName">声明类所在命名空间；全局命名空间为空字符串。</param>
             /// <param name="members">成员实例装配信息集合。</param>
             /// <param name="routes">请求路由接线集合。</param>
             /// <param name="subscriptions">通知订阅接线集合。</param>
             public CompositionInfo(
                 string name,
-                string typeName,
-                string namespaceName,
                 IReadOnlyList<CompositionMemberInfo> members,
                 IReadOnlyList<CompositionRouteInfo> routes,
                 IReadOnlyList<CompositionSubscriptionInfo> subscriptions)
             {
                 Name = name;
-                TypeName = typeName;
-                Namespace = namespaceName;
                 Members = members;
                 Routes = routes;
                 Subscriptions = subscriptions;
@@ -41,12 +35,6 @@ public sealed partial class MviDiContainerGenerator
 
             /// <summary>组合名称（声明类名）。</summary>
             public string Name { get; }
-
-            /// <summary>组合句柄类型完整限定名。</summary>
-            public string TypeName { get; }
-
-            /// <summary>声明类所在命名空间；全局命名空间为空字符串。</summary>
-            public string Namespace { get; }
 
             /// <summary>成员实例装配信息集合。</summary>
             public IReadOnlyList<CompositionMemberInfo> Members { get; }
@@ -69,15 +57,12 @@ public sealed partial class MviDiContainerGenerator
             /// </summary>
             /// <param name="feature">成员 Feature 装配模型。</param>
             /// <param name="variableName">生成代码中的局部变量名。</param>
-            /// <param name="propertyName">组合句柄上的属性名。</param>
             public CompositionMemberInfo(
                 Models.MviFeatureInfo feature,
-                string variableName,
-                string propertyName)
+                string variableName)
             {
                 Feature = feature;
                 VariableName = variableName;
-                PropertyName = propertyName;
             }
 
             /// <summary>成员 Feature 装配模型。</summary>
@@ -85,13 +70,10 @@ public sealed partial class MviDiContainerGenerator
 
             /// <summary>生成代码中的局部变量名。</summary>
             public string VariableName { get; }
-
-            /// <summary>组合句柄上的属性名。</summary>
-            public string PropertyName { get; }
         }
 
         /// <summary>
-        /// 表示一条请求路由接线：唯一提供方注册处理器，消费方绑定到提供方。
+        /// 表示一条请求路由接线：每个实例注册自己的处理器。
         /// </summary>
         public sealed class CompositionRouteInfo
         {
@@ -101,20 +83,14 @@ public sealed partial class MviDiContainerGenerator
             /// <param name="requestTypeName">请求契约类型完整限定名。</param>
             /// <param name="responseTypeName">响应类型完整限定名。</param>
             /// <param name="provider">提供方成员。</param>
-            /// <param name="handlerMethodName">提供方处理方法名。</param>
-            /// <param name="consumers">消费方成员集合。</param>
             public CompositionRouteInfo(
                 string requestTypeName,
                 string responseTypeName,
-                CompositionMemberInfo provider,
-                string handlerMethodName,
-                IReadOnlyList<CompositionMemberInfo> consumers)
+                CompositionMemberInfo provider)
             {
                 RequestTypeName = requestTypeName;
                 ResponseTypeName = responseTypeName;
                 Provider = provider;
-                HandlerMethodName = handlerMethodName;
-                Consumers = consumers;
             }
 
             /// <summary>请求契约类型完整限定名。</summary>
@@ -125,12 +101,6 @@ public sealed partial class MviDiContainerGenerator
 
             /// <summary>提供方成员。</summary>
             public CompositionMemberInfo Provider { get; }
-
-            /// <summary>提供方处理方法名。</summary>
-            public string HandlerMethodName { get; }
-
-            /// <summary>消费方成员集合。</summary>
-            public IReadOnlyList<CompositionMemberInfo> Consumers { get; }
         }
 
         /// <summary>
@@ -143,15 +113,12 @@ public sealed partial class MviDiContainerGenerator
             /// </summary>
             /// <param name="notificationTypeName">通知契约类型完整限定名。</param>
             /// <param name="subscriber">订阅方成员。</param>
-            /// <param name="acceptorMethodName">订阅方接纳方法名。</param>
             public CompositionSubscriptionInfo(
                 string notificationTypeName,
-                CompositionMemberInfo subscriber,
-                string acceptorMethodName)
+                CompositionMemberInfo subscriber)
             {
                 NotificationTypeName = notificationTypeName;
                 Subscriber = subscriber;
-                AcceptorMethodName = acceptorMethodName;
             }
 
             /// <summary>通知契约类型完整限定名。</summary>
@@ -159,9 +126,6 @@ public sealed partial class MviDiContainerGenerator
 
             /// <summary>订阅方成员。</summary>
             public CompositionMemberInfo Subscriber { get; }
-
-            /// <summary>订阅方接纳方法名。</summary>
-            public string AcceptorMethodName { get; }
         }
     }
 }

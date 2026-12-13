@@ -9,11 +9,8 @@ MVI0010 | MviStatePath | Error | 状态属性图存在循环引用，无法展�
 MVI0011 | MviStatePath | Warning | 泛型状态类型跳过 StatePath 生成。
 MVI0017 | MviStatePath | Warning | 禁止使用 StatePath 默认实例（default 字面量 / default(T) / 无参 new），默认实例访问 Getter 会抛 InvalidOperationException。
 MVI0021 | MviComposition | Error | 业务 Feature 不得通过兄弟绑定或异类 Store 直接通信。
-MVI0022 | MviComposition | Error | 组合内同一请求契约存在多个提供方，拒绝自动绑定。
+MVI0022 | MviComposition | Error | 同一组件重复注册请求处理器。
 MVI0023 | MviComposition | Error | 组合内请求契约存在消费方但未找到提供方，请求将无路由可达。
-MVI0024 | MviComposition | Error | 组合接线方法签名或可见性非法：路由处理器须为 (TRequest, CancellationToken) => ValueTask<TResponse>，接纳器须为 (TNotification) => void，可见性 internal 或 public。
-MVI0025 | MviComposition | Error | 组合声明类必须标记 partial 修饰符，否则源生成器无法 emit 组合句柄。
-MVI0026 | MviComposition | Error | 组合成员不是已发现的 [MviFeature] Reducer（或缺少匹配 ViewModel），已跳过该成员。
 MVI0027 | MviComposition | Error | 组合成员处理器类型无法解析为符号（如嵌套类型），已跳过其路由与订阅接线。
 
 ### Architecture upgrade

@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Runtime.MVI.Composition;
 using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.CompositionDemo;
 using TUnit.Assertions;
@@ -9,7 +10,7 @@ using MiKiNuo.Mvi.Runtime.MVI.Store;
 
 namespace MiKiNuo.Mvi.Tests;
 
-/// <summary>从生成组合句柄验证完整组合的业务行为及隔离。</summary>
+/// <summary>从生成组件树验证完整组合的业务行为及隔离。</summary>
 public sealed class MviCompositionDemoTests
 {
     /// <summary>部分投递失败不撤销明细，业务拒绝不发布成功事实。</summary>
@@ -82,34 +83,30 @@ public sealed class MviCompositionDemoTests
     public async Task DuplicateSelectionDoesNotCommitOrCountAsSuccessAsync()
     {
         using GeneratedMviContainer container = new();
-        await using PrescriptionComposition workspace = await container.CreatePrescriptionCompositionAsync();
-        var search = workspace.MedicineSearch.ViewModel;
+        await using var workspace = await container.CreatePrescriptionWorkspaceComponentAsync();
+        var search = MedicineSearch(workspace);
         await search.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
         await search.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
         await search.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
         await Assert.That(search.State.CompletedSelections).IsEqualTo(1);
         await Assert.That(search.State.Error).IsEqualTo("药品已添加。");
-        await Assert.That(workspace.MedicationDetails.ViewModel.State.Names.Length).IsEqualTo(1);
+        await Assert.That(MedicationDetails(workspace).State.Names.Length).IsEqualTo(1);
     }
 
-    /// <summary>同一检索业务独立运行并能嵌入两个互不影响的工作区。</summary>
+    /// <summary>两个处方的检索和明细互不影响。</summary>
     [Test]
-    public async Task ReusableSearchAndWorkspacesStayIndependentAsync()
+    public async Task WorkspacesStayIndependentAsync()
     {
         using GeneratedMviContainer container = new();
-        await using MedicineSearchComposition standalone = await container.CreateMedicineSearchCompositionAsync();
-        await using PrescriptionComposition first = await container.CreatePrescriptionCompositionAsync();
-        await using PrescriptionComposition second = await container.CreatePrescriptionCompositionAsync();
+        await using var first = await container.CreatePrescriptionWorkspaceComponentAsync();
+        await using var second = await container.CreatePrescriptionWorkspaceComponentAsync();
 
-        await standalone.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
-        await standalone.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
-        await first.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("乙"));
-        await first.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品乙"));
+        await MedicineSearch(first).GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("乙"));
+        await MedicineSearch(first).GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品乙"));
 
-        await Assert.That(standalone.MedicineSearch.ViewModel.State.CompletedSelections).IsEqualTo(1);
-        await Assert.That(first.MedicationDetails.ViewModel.State.Names.Length).IsEqualTo(1);
-        await Assert.That(second.MedicationDetails.ViewModel.State.Names.Length).IsEqualTo(0);
-        await Assert.That(second.MedicineSearch.ViewModel.State.CompletedSelections).IsEqualTo(0);
+        await Assert.That(MedicationDetails(first).State.Names.Length).IsEqualTo(1);
+        await Assert.That(MedicationDetails(second).State.Names.Length).IsEqualTo(0);
+        await Assert.That(MedicineSearch(second).State.CompletedSelections).IsEqualTo(0);
     }
 
     /// <summary>父 MVI 通过范围通知取得摘要，不直接订阅子状态。</summary>
@@ -117,15 +114,15 @@ public sealed class MviCompositionDemoTests
     public async Task ParentReceivesLocalSummaryNotificationAsync()
     {
         using GeneratedMviContainer container = new();
-        await using PrescriptionComposition composition = await container.CreatePrescriptionCompositionAsync();
+        await using var composition = await container.CreatePrescriptionWorkspaceComponentAsync();
         TaskCompletionSource received = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        composition.PrescriptionWorkspace.ViewModel.PropertyChanged += (_, _) =>
+        composition.ViewModel.PropertyChanged += (_, _) =>
         {
-            if (composition.PrescriptionWorkspace.ViewModel.State.LastMedicine == "演示药品甲") received.TrySetResult();
+            if (composition.ViewModel.State.LastMedicine == "演示药品甲") received.TrySetResult();
         };
 
-        await composition.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
-        await composition.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
+        await MedicineSearch(composition).GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
+        await MedicineSearch(composition).GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
 
         await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
@@ -135,15 +132,15 @@ public sealed class MviCompositionDemoTests
     public async Task SelectionUpdatesDetailsAsync()
     {
         using GeneratedMviContainer container = new();
-        await using PrescriptionComposition composition = await container.CreatePrescriptionCompositionAsync();
+        await using var composition = await container.CreatePrescriptionWorkspaceComponentAsync();
 
-        await composition.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
-        await Assert.That(composition.MedicineSearch.ViewModel.State.Results.Length).IsEqualTo(1);
-        await composition.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
+        await MedicineSearch(composition).GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
+        await Assert.That(MedicineSearch(composition).State.Results.Length).IsEqualTo(1);
+        await MedicineSearch(composition).GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲"));
 
-        await Assert.That(composition.MedicationDetails.ViewModel.State.Names[0]).IsEqualTo("演示药品甲");
-        await Assert.That(composition.MedicineSearch.ViewModel.State.CompletedSelections).IsEqualTo(1);
-        await Assert.That(composition.MedicineSearch.ViewModel.State.IsBusy).IsFalse();
+        await Assert.That(MedicationDetails(composition).State.Names[0]).IsEqualTo("演示药品甲");
+        await Assert.That(MedicineSearch(composition).State.CompletedSelections).IsEqualTo(1);
+        await Assert.That(MedicineSearch(composition).State.IsBusy).IsFalse();
     }
 
     /// <summary>生成的检索命令读取同名草稿，选择命令只接收控件传入的点击项。</summary>
@@ -151,8 +148,8 @@ public sealed class MviCompositionDemoTests
     public async Task GeneratedCommandsSeparateDraftAndControlPayloadAsync()
     {
         using GeneratedMviContainer container = new();
-        await using MedicineSearchComposition composition = await container.CreateMedicineSearchCompositionAsync();
-        MedicineSearchViewModel model = composition.MedicineSearch.ViewModel;
+        await using var composition = await container.CreatePrescriptionWorkspaceComponentAsync();
+        MedicineSearchViewModel model = MedicineSearch(composition);
 
         model.Text = "甲";
         await model.SearchCommand.ExecuteAsync(null);
@@ -165,4 +162,8 @@ public sealed class MviCompositionDemoTests
         await Assert.That(model.State.Results.Length).IsEqualTo(1);
         await Assert.That(model.Text).IsEqualTo("乙");
     }
+    private static MedicineSearchViewModel MedicineSearch(IMviComponent workspace) =>
+        workspace.Children.OfType<IMviComponent<MedicineSearchViewModel>>().Single().ViewModel;
+    private static MedicationDetailsViewModel MedicationDetails(IMviComponent workspace) =>
+        workspace.Children.OfType<IMviComponent<MedicationDetailsViewModel>>().Single().ViewModel;
 }

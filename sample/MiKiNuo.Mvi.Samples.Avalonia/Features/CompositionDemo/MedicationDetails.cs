@@ -28,7 +28,6 @@ public sealed partial class MedicationDetailsReducer : MviReducerBase<Medication
         => state with { Names = state.Names.Add(change.Name) };
 }
 /// <summary>直接处理明细请求，不读取其他组件 Store。</summary>
-[MviFeature]
 public sealed partial class MedicationDetailsHandler(MviMediatorEndpoint endpoint) : MviIntentHandler<MedicationDetailsState, SubmitMedicine>
 {
     [MviRouteHandler(Concurrency = MviConcurrency.Sequential)]

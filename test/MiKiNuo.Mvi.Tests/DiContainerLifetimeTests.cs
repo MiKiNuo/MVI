@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Runtime.MVI.Composition;
 using MiKiNuo.Mvi.Abstractions.DI;
 using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Auth;
@@ -10,11 +11,11 @@ using TUnit.Core;
 namespace MiKiNuo.Mvi.Tests;
 
 /// <summary>
-/// 表示 [MviFeature]/[MviComposition] 生成容器的生命周期与装配回归测试。
+/// 表示 [MviComponent] 生成容器的生命周期与装配回归测试。
 /// </summary>
 public sealed class DiContainerLifetimeTests
 {
-    /// <summary>独立检索实例缺少路由时只向所属应用报告。</summary>
+    /// <summary>检索实例缺少路由时只向所属应用报告。</summary>
     [Test] public async Task ApplicationOwnsItsErrorStreamAsync()
     {
         using var app = new GeneratedMviContainer();
@@ -23,11 +24,14 @@ public sealed class DiContainerLifetimeTests
         bool ended = false, otherEnded = false;
         using var subscription = app.Errors.Subscribe(reports.Add, _ => ended = true);
         using var isolated = other.Errors.Subscribe(reports.Add, _ => otherEnded = true);
-        using var scope = new MiKiNuo.Mvi.Runtime.MVI.Mediator.MviCompositionScope();
-        await using (var search = await app.CreateMedicineSearchInstanceAsync(scope.CreateEndpoint(Guid.NewGuid()),
-            new MedicineSearchState { Results = ["A"] }))
+        await using var workspace = await app.CreatePrescriptionWorkspaceComponentAsync();
+        await workspace.Children.OfType<IMviComponent<MedicationDetailsViewModel>>().Single().DisposeAsync();
+        var search = workspace.Children.OfType<IMviComponent<MedicineSearchViewModel>>().Single();
+        search.ViewModel.Text = "甲";
+        await search.ViewModel.SearchCommand.ExecuteAsync(null);
+        await using (search)
         {
-            var failure = await TestCheck.ThrowsAsync<Exception>(() => search.ViewModel.ChooseCommand.ExecuteAsync("A").AsTask());
+            var failure = await TestCheck.ThrowsAsync<Exception>(() => search.ViewModel.ChooseCommand.ExecuteAsync("演示药品甲").AsTask());
             var report = reports.Single();
             await Assert.That(report.Exception).IsSameReferenceAs(failure);
             await Assert.That(report.InstanceId).IsEqualTo(search.Id);

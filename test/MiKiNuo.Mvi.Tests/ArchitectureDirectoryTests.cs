@@ -29,7 +29,7 @@ public sealed class ArchitectureDirectoryTests
 
     /// <summary>
     /// 验证示例目录只保留唯一的联网登录注册示例，
-    /// 且不存在示例专属的构建期生成器项目（装配能力已收敛到框架 [MviFeature] 生成器）。
+    /// 且不存在示例专属的构建期生成器项目（装配能力已收敛到框架 [MviComponent] 生成器）。
     /// </summary>
     [Test]
     public async Task Sample_Should_OnlyContainUnifiedAvaloniaSampleAsync()

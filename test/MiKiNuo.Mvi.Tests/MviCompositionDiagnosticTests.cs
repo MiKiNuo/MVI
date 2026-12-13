@@ -8,17 +8,33 @@ namespace MiKiNuo.Mvi.Tests;
 
 /// <summary>
 /// 表示组合装配诊断的负例回归：驱动真实 <c>MviDiContainerGenerator</c>，
-/// 验证 MVI0022-0027 在非法组合下显式报告，而非静默跳过。
+/// 验证 组件与路由诊断 在非法组合下显式报告，而非静默跳过。
 /// </summary>
 public sealed class MviCompositionDiagnosticTests
 {
+    /// <summary>旧成员清单不能继续编译。</summary>
+    [Test]
+    public async Task LegacyManifestIsUnavailableAsync()
+    {
+        await Assert.That(typeof(MiKiNuo.Mvi.Abstractions.DI.MviComponentAttribute).Assembly
+            .GetType("MiKiNuo.Mvi.Abstractions.DI.MviCompositionAttribute")).IsNull();
+    }
+
+    /// <summary>请求与通知只允许从处理方法参数推导。</summary>
+    [Test]
+    public async Task LegacyRouteDeclarationsAreUnavailableAsync()
+    {
+        var route = typeof(MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviRouteHandlerAttribute);
+        await Assert.That(route.GetConstructor([typeof(Type)])).IsNull();
+        await Assert.That(route.Assembly.GetType("MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviNotificationAcceptorAttribute")).IsNull();
+    }
+
     /// <summary>登录只声明界面组件即可独立创建。</summary>
     [Test]
     public async Task LoginNeedsNoCompositionAsync()
     {
-        string source = GeneratedFeatureTests.FeatureSource.Replace("[MviFeature]", "")
-            .Replace("[MviComposition(typeof(TestHandler))]", "")
-            .Replace("public sealed partial class TestViewModel", "[MviComponent] public sealed partial class LoginViewModel")
+        string source = GeneratedFeatureTests.FeatureSource
+            .Replace("public sealed partial class TestViewModel", "public sealed partial class LoginViewModel")
             .Replace("TestHandler", "LoginHandler")
             .Replace("[MviBind] public partial string Text", "[MviBind(nameof(TestState.Count))] public partial int Count { get; }\n[MviBind] public partial string Text") + """
             public static class InstanceProbe
@@ -57,14 +73,13 @@ public sealed class MviCompositionDiagnosticTests
         const string extra = """
             public sealed record AddItem : IMviRequest<int>;
             [MviComponent]
-            public sealed partial class SummaryHandler : MviIntentHandler<DemoState, SummaryIntent>, System.IDisposable
+            public sealed partial class SummaryHandler : MviIntentHandler<DemoState, AddItem>, System.IDisposable
             {
                 public static int Closed;
                 private int count;
                 public void Dispose() => Closed++;
-                [MviRouteHandler(typeof(AddItem))]
+                [MviRouteHandler]
                 public ValueTask<int> Add(AddItem item, CancellationToken token) => ValueTask.FromResult(++count);
-                [MviHandle] private static void Go(SummaryIntent intent) { }
             }
             """;
         string source = BuildSource(handler, "", extra)
@@ -79,7 +94,6 @@ public sealed class MviCompositionDiagnosticTests
             + """
             namespace TestApp
             {
-                public sealed record SummaryIntent : IMviIntent;
                 public sealed record Open : IMviIntent;
                 [MviComponent(typeof(DemoViewModel))]
                 public sealed partial class PrescriptionViewModel : MviViewModelBase<DemoState, Open> { }
@@ -126,32 +140,31 @@ public sealed class MviCompositionDiagnosticTests
         await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
     }
 
-    /// <summary>组件不得递归包含自身或同时声明旧业务入口。</summary>
+    /// <summary>组件不得递归包含自身或重复声明同一业务入口。</summary>
     [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task InvalidComponentOwnershipIsRejectedAsync(bool cycle)
     {
-        string handler = cycle ? BaseHandler.Replace("[MviFeature]", "") : BaseHandler;
+        string handler = cycle ? BaseHandler : "[MviComponent] " + BaseHandler;
         string attribute = cycle ? "[MviComponent(typeof(DemoViewModel))]" : "[MviComponent]";
         string source = BuildSource(handler, "").Replace("public sealed partial class DemoViewModel",
             attribute + " public sealed partial class DemoViewModel");
         await AssertDiagnosticAsync(source, "MVI0202");
     }
 
-    /// <summary>同一请求契约存在两个提供方时报告 MVI0022。</summary>
+    /// <summary>同一组件重复注册请求时报告 MVI0022。</summary>
     [Test]
     public async Task AmbiguousRouteProviders_Report_MVI0022_Async()
     {
         const string handler = """
-            [MviFeature]
             public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
             {
                 [MviHandle]
                 private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
-                [MviRouteHandler(typeof(DemoRequest))]
+                [MviRouteHandler]
                 public ValueTask<DemoResponse> RouteOne(DemoRequest request, CancellationToken token) => ValueTask.FromResult(new DemoResponse());
-                [MviRouteHandler(typeof(DemoRequest))]
+                [MviRouteHandler]
                 public ValueTask<DemoResponse> RouteTwo(DemoRequest request, CancellationToken token) => ValueTask.FromResult(new DemoResponse());
             }
             """;
@@ -163,7 +176,6 @@ public sealed class MviCompositionDiagnosticTests
     public async Task MissingRouteProvider_Report_MVI0023_Async()
     {
         const string handler = """
-            [MviFeature]
             public sealed partial class DemoHandler(IMviMediator mediator) : MviIntentHandler<DemoState, DemoIntent>
             {
                 [MviHandle]
@@ -234,7 +246,6 @@ public sealed class MviCompositionDiagnosticTests
     public async Task DirectAndDeclaredConsumptionBindToProviderAsync(bool useHelper)
     {
         const string handler = """
-            [MviFeature]
             [MviConsumesRequest(typeof(DemoRequest))]
             [MviConsumesRequest(typeof(DemoRequest))]
             public sealed partial class DemoHandler(IMviMediator mediator) : MviIntentHandler<DemoState, DemoIntent>
@@ -254,28 +265,24 @@ public sealed class MviCompositionDiagnosticTests
                     => mediator.SendAsync(new DemoRequest(), token);
             }
             public sealed record ProviderState : IMviState { public static ProviderState Initial { get; } = new(); }
-            public sealed record ProviderIntent : IMviIntent;
             public sealed record ProviderMutation : IMviMutation<ProviderState>;
             public sealed partial class ProviderReducer : MviReducerBase<ProviderState>
             {
                 [MviReduce]
                 private static ProviderState Step(ProviderState state, ProviderMutation mutation) => state;
             }
-            public sealed partial class ProviderViewModel : MviViewModelBase<ProviderState, ProviderIntent> { }
-            [MviFeature]
-            public sealed partial class ProviderHandler : MviIntentHandler<ProviderState, ProviderIntent>
+            [MviComponent]
+            public sealed partial class ProviderViewModel : MviViewModelBase<ProviderState, DemoRequest> { }
+            public sealed partial class ProviderHandler : MviIntentHandler<ProviderState, DemoRequest>
             {
-                [MviHandle]
-                private static ValueTask IgnoreAsync(ProviderIntent intent, IIntentContext<ProviderState> context, CancellationToken token)
-                    => ValueTask.CompletedTask;
-                [MviRouteHandler(typeof(DemoRequest))]
+                [MviRouteHandler]
                 public ValueTask<DemoResponse> RouteAsync(DemoRequest request, CancellationToken token) => ValueTask.FromResult(new DemoResponse());
             }
             """;
         string consumer = useHelper ? handler : handler
             .Replace("[MviConsumesRequest(typeof(DemoRequest))]", "")
             .Replace("RequestHelper.SendAsync(mediator, token)", "mediator.SendAsync(new DemoRequest(), token)");
-        string source = BuildSource(consumer, Composition.Replace("typeof(DemoHandler)", "typeof(DemoHandler), typeof(ProviderHandler)"), extra)
+        string source = BuildSource(consumer, "[MviComponent(typeof(ProviderViewModel))]", extra)
             .Replace("record DemoState :", "record DemoState(int Count = 0) :")
             .Replace("Apply(DemoState state, DemoMutation.Step change) => state;", "Apply(DemoState state, DemoMutation.Step change) => state with { Count = state.Count + 1 };");
         source += """
@@ -284,9 +291,9 @@ public sealed class MviCompositionDiagnosticTests
                 public static async Task<bool> Run()
                 {
                     var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
-                    await using var composition = await container.CreateDemoCompositionAsync();
-                    await composition.Demo.ViewModel.GetIntentDispatcher().DispatchAsync(new TestApp.DemoIntent.Go());
-                    return composition.Demo.ViewModel.State.Count == 1;
+                    await using var composition = await container.CreateDemoComponentAsync();
+                    await composition.ViewModel.GetIntentDispatcher().DispatchAsync(new TestApp.DemoIntent.Go());
+                    return composition.ViewModel.State.Count == 1;
                 }
             }
             """;
@@ -327,43 +334,29 @@ public sealed class MviCompositionDiagnosticTests
         await AssertDiagnosticAsync(BuildSource(BaseHandler, Composition, extra), "MVI0029");
     }
 
-    /// <summary>路由处理器签名非法时报告 MVI0024。</summary>
+    /// <summary>路由处理器签名非法时报告 MVI0201。</summary>
     [Test]
-    public async Task InvalidRouteHandlerSignature_Report_MVI0024_Async()
+    public async Task InvalidRouteHandlerSignature_Report_MVI0201_Async()
     {
         const string handler = """
-            [MviFeature]
             public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
             {
                 [MviHandle]
                 private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
-                [MviRouteHandler(typeof(DemoRequest))]
+                [MviRouteHandler]
                 public void BadRoute(DemoRequest request) { }
             }
             """;
-        await AssertDiagnosticAsync(BuildSource(handler, Composition), "MVI0024");
+        var (_, errors) = GeneratorTestHost.CompileFramework(BuildSource(handler, Composition)
+            .Replace("DemoRequest : IMviRequest", "DemoRequest : DemoIntent, IMviRequest"));
+        await Assert.That(errors.Any(error => error.Id == "MVI0201" && error.GetMessage().Contains("ValueTask<TResponse>"))).IsTrue();
     }
 
-    /// <summary>组合声明类未标记 partial 时报告 MVI0025。</summary>
+    /// <summary>子组件必须有组件声明。</summary>
     [Test]
-    public async Task NonPartialComposition_Report_MVI0025_Async()
+    public async Task UnknownChildReportsDiagnosticAsync()
     {
-        const string composition = """
-            [MviComposition(typeof(DemoHandler))]
-            public sealed class NotPartialComposition { }
-            """;
-        await AssertDiagnosticAsync(BuildSource(BaseHandler, composition), "MVI0025");
-    }
-
-    /// <summary>组合成员不是已发现 Feature 时报告 MVI0026。</summary>
-    [Test]
-    public async Task UnknownCompositionMember_Report_MVI0026_Async()
-    {
-        const string composition = """
-            [MviComposition(typeof(DemoHandler), typeof(string))]
-            public sealed partial class UnknownMemberComposition { }
-            """;
-        await AssertDiagnosticAsync(BuildSource(BaseHandler, composition), "MVI0026");
+        await AssertDiagnosticAsync(BuildSource(BaseHandler, "[MviComponent(typeof(string))]"), "MVI0202");
     }
 
     /// <summary>嵌套处理器类型无法解析为符号时报告 MVI0027，而非静默跳过接线。</summary>
@@ -373,7 +366,6 @@ public sealed class MviCompositionDiagnosticTests
         const string handler = """
             public sealed partial class Outer
             {
-                [MviFeature]
                 public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
                 {
                     [MviHandle]
@@ -381,67 +373,12 @@ public sealed class MviCompositionDiagnosticTests
                 }
             }
             """;
-        const string composition = """
-            [MviComposition(typeof(Outer.DemoHandler))]
-            public sealed partial class NestedComposition { }
-            """;
-        await AssertDiagnosticAsync(BuildSource(handler, composition), "MVI0027");
-    }
-
-    /// <summary>嵌套命名空间组合按符号命名空间发射句柄，不再用字符串减法推导。</summary>
-    [Test]
-    public async Task NestedNamespaceComposition_Emits_SymbolNamespace_Async()
-    {
-        const string source = """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using MiKiNuo.Mvi.Abstractions.DI;
-            using MiKiNuo.Mvi.Abstractions.MVI.Intent;
-            using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
-            using MiKiNuo.Mvi.Abstractions.MVI.Reducer;
-            using MiKiNuo.Mvi.Abstractions.MVI.State;
-            using MiKiNuo.Mvi.Binding.ViewModel;
-            using MiKiNuo.Mvi.Runtime.MVI.Intent;
-            using MiKiNuo.Mvi.Runtime.MVI.Reducer;
-
-            namespace TestApp
-            {
-                public sealed record DemoState : IMviState { public static DemoState Initial { get; } = new(); }
-                public abstract record DemoIntent : IMviIntent { public sealed record Go : DemoIntent; }
-                public abstract record DemoMutation : IMviMutation<DemoState> { public sealed record Step : DemoMutation; }
-                public sealed partial class DemoReducer : MviReducerBase<DemoState>
-                {
-                    [MviReduce]
-                    private static DemoState Apply(DemoState state, DemoMutation.Step change) => state;
-                }
-                public sealed partial class DemoViewModel : MviViewModelBase<DemoState, DemoIntent> { }
-                [MviFeature]
-                public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
-                {
-                    [MviHandle]
-                    private static ValueTask GoAsync(DemoIntent.Go intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => ValueTask.CompletedTask;
-                }
-            }
-
-            namespace TestApp.Sub
-            {
-                [MviComposition(typeof(TestApp.DemoHandler))]
-                public sealed partial class SubComposition { }
-            }
-            """;
-        GeneratorDriverRunResult result = GeneratorTestHost.RunGenerator<MviDiContainerGenerator>(
-            source, GeneratorTestHost.FrameworkReferences);
-        string handles = result.GeneratedTrees
-            .Single(tree => tree.FilePath.EndsWith("GeneratedMviCompositions.g.cs"))
-            .GetText().ToString();
-
-        await Assert.That(handles).Contains("namespace TestApp.Sub");
+        await AssertDiagnosticAsync(BuildSource(handler, Composition), "MVI0027");
     }
 
     private const string GenericRequest = "public sealed record GenericRequest<T> : IMviRequest<DemoResponse>;";
 
     private const string BaseHandler = """
-        [MviFeature]
         public sealed partial class DemoHandler : MviIntentHandler<DemoState, DemoIntent>
         {
             [MviHandle]
@@ -449,10 +386,7 @@ public sealed class MviCompositionDiagnosticTests
         }
         """;
 
-    private const string Composition = """
-        [MviComposition(typeof(DemoHandler))]
-        public sealed partial class DemoComposition { }
-        """;
+    private const string Composition = "[MviComponent]";
 
     private static string AddHandlerMethod(string method) => BaseHandler.Insert(BaseHandler.LastIndexOf('}'), method);
 
@@ -489,10 +423,10 @@ public sealed class MviCompositionDiagnosticTests
                 [MviReduce]
                 private static DemoState Apply(DemoState state, DemoMutation.Step change) => state;
             }
+            {{composition}}
             public sealed partial class DemoViewModel : MviViewModelBase<DemoState, DemoIntent> { }
             {{extra}}
             {{handler}}
-            {{composition}}
         }
         """;
 }

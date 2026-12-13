@@ -23,9 +23,6 @@ public sealed record CounterState(int Value) : IMviState
 public sealed record AddIntent(int Amount) : IMviIntent;
 public sealed record Added(int Amount) : IMviMutation<CounterState>;
 
-#if HAS_BINDING
-[MviFeature]
-#endif
 public sealed partial class CounterHandler : MviIntentHandler<CounterState, AddIntent>
 {
     [MviHandle]
@@ -41,6 +38,7 @@ public sealed partial class CounterReducer : MviReducerBase<CounterState>
     private static CounterState Apply(CounterState state, Added mutation) => new(state.Value + mutation.Amount);
 }
 #if HAS_BINDING
+[MviComponent]
 public sealed partial class CounterViewModel : MviViewModelBase<CounterState, AddIntent>
 {
     public CounterViewModel(IMviStore<CounterState, AddIntent> store, IMviUiDispatcher? uiDispatcher = null)
@@ -48,11 +46,9 @@ public sealed partial class CounterViewModel : MviViewModelBase<CounterState, Ad
 
     [MviBind]
     public partial int Amount { get; set; }
-    [MviCommand(typeof(AddIntent), nameof(Amount))]
+    [MviCommand(typeof(AddIntent))]
     public partial IMviAsyncCommand AddCommand { get; }
 }
-[MviComposition(typeof(CounterHandler))]
-public sealed partial class ProbeComposition { }
 #endif
 
 internal static class Program
@@ -67,10 +63,10 @@ internal static class Program
         await model.AddCommand.ExecuteAsync(null);
         // DI、组合、Handler、Reducer、ViewModel 生成器必须在包消费模式下协同。
         using PackageProbe.Composition.GeneratedMviContainer container = new();
-        await using ProbeComposition composition = await container.CreateProbeCompositionAsync();
-        composition.Counter.ViewModel.Amount = 3;
-        await composition.Counter.ViewModel.AddCommand.ExecuteAsync(null);
-        if (composition.Counter.ViewModel.State.Value != 3)
+        await using var composition = await container.CreateCounterComponentAsync();
+        composition.ViewModel.Amount = 3;
+        await composition.ViewModel.AddCommand.ExecuteAsync(null);
+        if (composition.ViewModel.State.Value != 3)
             throw new InvalidOperationException("Packaged generated composition failed.");
 #else
         await store.DispatchAsync(new AddIntent(7));

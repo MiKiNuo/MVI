@@ -18,7 +18,6 @@ public sealed partial class MviDiContainerGenerator
             public FeatureComponentInfo? ViewModel { get; } = viewModel;
             public IReadOnlyList<FeatureComponentInfo> Middlewares { get; } = middlewares;
             public string StoreTypeName => "global::MiKiNuo.Mvi.Runtime.MVI.Store.IMviStore<" + StateTypeName + ", " + IntentTypeName + ">";
-            public string InstanceMethodName => "Create" + FeatureName + "InstanceAsync";
             public string InstanceCoreMethodName => "Create" + FeatureName + "InstanceCoreAsync";
         }
         internal sealed class FeatureComponentInfo(string typeName, IReadOnlyList<string> constructorParameterTypeNames)

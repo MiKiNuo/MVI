@@ -10,6 +10,70 @@
 - **按需扩展。** 常见场景有清晰的默认写法。特殊需求可以局部扩展，不要求其他组件增加配置或理解扩展机制。
 - **让职责边界清楚可查。** 框架对能可靠识别的越界写法给出编译诊断，指出问题和正确的代码位置。不把复杂性从一个组件转移到另一个层或工具类。
 
+## 第一个组件：登录
+
+创建 .NET 10 控制台项目 `LoginDemo`，引用同版本的 `MiKiNuo.Mvi.Binding`，将以下代码放入 `Program.cs`。示例只演示输入和提交，不连接认证服务；真实应用应在 Handler 中等待认证结果。
+
+```csharp
+using MiKiNuo.Mvi.Abstractions.DI;
+using MiKiNuo.Mvi.Abstractions.MVI.Binding;
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
+using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
+using MiKiNuo.Mvi.Abstractions.MVI.Reducer;
+using MiKiNuo.Mvi.Abstractions.MVI.State;
+using MiKiNuo.Mvi.Binding.Command;
+using MiKiNuo.Mvi.Binding.ViewModel;
+using MiKiNuo.Mvi.Runtime.MVI.Intent;
+using MiKiNuo.Mvi.Runtime.MVI.Reducer;
+
+using var app = new LoginDemo.Composition.GeneratedMviContainer();
+await using var login = await app.CreateLoginComponentAsync();
+var model = login.ViewModel;
+model.UserName = "alice";
+model.Password = "demo";
+var result = await model.SubmitCommand.ExecuteAsync(null);
+Console.WriteLine($"{result}: {model.State.Message}, 密码长度 {model.Password.Length}");
+
+public sealed record LoginState(string Message) : IMviState
+{
+    public static LoginState Initial { get; } = new("");
+}
+public sealed record Submit(string UserName, string Password) : IMviIntent
+{
+    public override string ToString() => nameof(Submit);
+}
+public sealed record Notice(string Message) : IMviMutation<LoginState>;
+
+public sealed partial class LoginHandler : MviIntentHandler<LoginState, Submit>
+{
+    [MviHandle(Concurrency = MviConcurrency.Drop)]
+    private static void Login(Submit input, IIntentContext<LoginState> context) =>
+        context.Reduce(new Notice(input.UserName.Length > 0 && input.Password.Length > 0
+            ? "已提交" : "请输入用户名和密码"));
+}
+public sealed partial class LoginReducer : MviReducerBase<LoginState>
+{
+    [MviReduce] private static LoginState Show(Notice notice) => new(notice.Message);
+}
+[MviComponent]
+public sealed partial class LoginViewModel : MviViewModelBase<LoginState, Submit>
+{
+    [MviBind] public partial string UserName { get; set; }
+    [MviBind(Sensitive = true)] public partial string Password { get; set; }
+    [MviCommand(typeof(Submit))] public partial IMviAsyncCommand SubmitCommand { get; }
+}
+```
+
+运行应输出 `Completed: 已提交, 密码长度 0`。改为空密码仍会完成处理，但提示输入不完整。需要页面导航或多实例时再看[组件组合](#组件组合与平台生命周期)。
+
+## 迁移清单（破坏性变更）
+
+- `[MviHandle]`、`[MviReduce]` 从方法参数推导消息类型。命令从同名同类型草稿取值；控件传参改为 `PayloadType = typeof(string)` 等显式声明，不能混用属性列表。
+- 默认 `Parallel`，防重必须在处理方法上指定 `Drop`，跨命令互斥使用相同 `Group`。敏感草稿在接纳后清空。
+- `ExecuteAsync`、`DispatchAsync` 的接口、实现和委托都改为 `ValueTask<MviExecutionResult>`。不要把 `Completed` 当业务成功；`ICommand.Execute` 仍为 `void`，`TryPost` 只表示接纳。
+- 删除旧错误事件订阅，改用 `app.Errors.Subscribe(...)`；独立调用方可共享由自己释放的 `MviErrorStream`。
+- 删除 `[MviFeature]`、`[MviComposition]` 清单和槽位工厂。界面组件在 ViewModel、无界面组件在 Handler 上标记 `[MviComponent]`。父组件列出子类型，使用 `Create…ComponentAsync()` 创建根，槽位只挂载已有实例。没有兼容转发。
+
 ## NuGet 发布
 
 推送 `v*.*.*` tag 后，GitHub Actions 自动构建、串行测试、打包并发布 NuGet。版本以 tag 去掉单个 `v` 前缀为准，例如 `v2.0.0` 发布 `2.0.0`，`v2.0.0-preview.4` 发布 `2.0.0-preview.4`。同次发布的六个包使用相同版本，发布前会验证包内容、符号、哈希和独立消费者。
@@ -67,7 +131,7 @@ View 只声明布局、样式、属性绑定、事件与 Command 的对应关系
 
 这些是组件开发和评审规则，不代表 V2 已提供所有平台行为或自动拦截全部违规写法。
 
-### 一次性界面动作（设计已确认，尚未实现）
+### 一次性界面动作
 
 重新打开页面仍应显示的内容用 State。已有业务状态的变化足以触发动作时，Behavior 只响应绑定后的变化，不把首次回填当成新事件。例如，添加药品后可根据 `CompletedSelections` 的增加全选搜索文本，无需再为同一动作发送 UI Effect。
 
@@ -137,7 +201,7 @@ Handler 编排业务，Store 持有组件的业务状态。评审时检查三件
 
 分析器 **MVI0204** 对 State 公开 setter、可写字段及常见可变集合发出警告。该检查不证明任意对象图深度不可变，也不保证 Reducer 无副作用；只读集合接口背后的可变对象、自定义方法和嵌套对象仍需业务约束及测试。
 
-样例中的 `UserName`、`Password` 是 ViewModel 本地输入草稿，并非 Store 业务状态。当前 V2 的生成命令构造 Intent 后、调用 `DispatchAsync` 前就会清空标记 `Sensitive = true` 的字符串草稿，即使 Store 随后拒绝接纳。清空草稿不等于擦除托管内存中的字符串。需要可回放的逐键编辑时，应显式声明对应 Intent 和状态投影，不能直接修改 State。
+样例中的 `UserName`、`Password` 是 ViewModel 本地输入草稿，并非 Store 业务状态。清空草稿不等于擦除托管内存中的字符串。需要可回放的逐键编辑时，应显式声明对应 Intent 和状态投影，不能直接修改 State。
 
 ### 并发、取消和释放
 
@@ -149,15 +213,15 @@ Handler 编排业务，Store 持有组件的业务状态。评审时检查三件
 - Handler 返回后 Context 失效。调用方取消时仍允许 Handler 在 `finally` 中提交清理 Mutation；Store 停止后拒绝继续提交。
 - `DisposeAsync` 停止准入、取消尚未执行的通知并等待在途工作真正结束。接纳不等于终态必达；Handler 不得等待同一 Store 的排队通知完成或等待自身 Store 释放。无法强制终止不响应取消的服务；宿主关闭时应异步等待，不在 UI 线程调用 `.Wait()` 或 `.Result`。
 
-### Intent 并发策略（设计已确认，尚未实现）
+### Intent 并发策略
 
 Handler 声明并发策略，框架负责调度。默认允许并发（`Parallel`）。重复登录可用 `Drop` 拒绝新操作，连续检索可用 `Latest` 取消旧操作并阻止过期结果提交，逐条添加明细可用 `Sequential` 按接纳顺序串行执行。
 
 默认按 Intent 类型分别调度。需要互斥的不同操作可在同一组件实例内声明为一组。同组策略冲突时编译报错。框架不自动修改 `State.IsBusy`。示例和适用边界见 [ADR 0014](docs/adr/0014-intent-concurrency.md)。
 
-生成的 Command 将沿用 Handler 的策略，不在 ViewModel 重复配置。只有 `Drop` 在执行期间联动禁用同组命令。所有策略都保留显式的 `CanExecute` 条件。View 可绑定只读的 `SubmitCommand.IsRunning` 显示登录进度，不必为加载动画新增业务状态。当前 V2 仍会阻止同一异步命令重复执行，迁移时需要防重的操作应显式声明 `Drop`，见 [ADR 0015](docs/adr/0015-command-concurrency.md)。
+生成的 Command 沿用 Handler 的策略，不在 ViewModel 重复配置。只有 `Drop` 在执行期间联动禁用同组命令。所有策略都保留显式的 `CanExecute` 条件。View 可绑定只读的 `SubmitCommand.IsRunning` 显示登录进度，不必为加载动画新增业务状态。
 
-### 命令接纳与输入快照（设计已确认，尚未实现）
+### 命令接纳与输入快照
 
 所有并发策略都在提交时捕获输入。命令被接纳后才清空声明需要清理的草稿，不覆盖提交后的新输入。未接纳时保留草稿，接纳后业务失败不自动恢复密码。排队的 Intent 使用提交时的输入，Handler 执行时仍须依据当前业务状态判断操作是否允许。程序调用必须能区分未接纳与执行完成，见 [ADR 0016](docs/adr/0016-command-admission.md)。
 
@@ -266,7 +330,11 @@ public sealed class CounterReducer : IMviReducer<CounterState>
 
 实际 Feature 可用 `[MviHandle]` 生成 Handler 分发、`[MviReduce]` 生成纯 Reducer 分发、`[MviBind]` 和 `[MviCommand]` 生成绑定。`[MviHandle]` 方法从具体 Intent 参数推导分发类型，可省略上下文和取消令牌，并返回 `void`、`Task` 或 `ValueTask`；`[MviReduce]` 方法可只接收具体 Mutation。完整声明见 [LoginHandler](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginHandler.cs)、[LoginReducer](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginReducer.cs) 和 [LoginViewModel](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Login/LoginViewModel.cs)。
 
-## Feature 组合与平台生命周期
+## 组件组合与平台生命周期
+
+[处方示例](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/CompositionDemo/CompositionDemoHost.cs)在 `PrescriptionWorkspaceViewModel` 上声明检索和明细。每次 `await app.CreatePrescriptionWorkspaceComponentAsync()` 都创建独立工作区。从 `workspace.Children.OfType<IMviComponent<MedicineSearchViewModel>>().Single().ViewModel` 取得检索模型，设置 `Text` 后执行 `SearchCommand`，再向 `ChooseCommand` 传入选中的药名。多目标用 `SendToAsync` 指定实例或角色，不按顺序猜测。
+
+明细的 `[MviRouteHandler]` 直接返回业务答复，重复添加是业务拒绝。`MviRequestRejectedException.Reason` 区分 `Dropped` 与 `ShortCircuited`，两者都没有业务答复。成功后摘要接收通知，已挂载的明细视图响应一次提示。切换标签只解绑；动态增添用 `AddChildAsync<TComponent>()`，关闭用 `DisposeAsync()`，父组件递归释放子组件。
 
 - 认证示例在 `AppShellViewModel` 上用 `[MviComponent]` 声明子组件，组合根通过 `Container.CreateAppShellComponentAsync()` 创建实例树，见 [SampleCompositionRoot](sample/MiKiNuo.Mvi.Samples.Avalonia/Composition/SampleCompositionRoot.cs)。
 - `shell.BindComponent(tree, resolver, registry)` 将组件树交给平台绑定。`[MviSlot(typeof(LoginViewModel))]` 展示唯一匹配的直接子组件，不创建模型。注册表只负责创建 View；框架绑定它并在离树时清理，重挂时重用模型。类型缺失或不唯一时绑定失败，不任取一个实例。
@@ -275,7 +343,6 @@ public sealed class CounterReducer : IMviReducer<CounterState>
 - Handler 直接调用 `IMviMediator.SendAsync` 或 `MviMediatorEndpoint.SendAsync` 时，生成器会推导具体请求的消费关系。把发送提取到共享方法，或用接口类型传递请求时，在消费方 Handler 上声明 `[MviConsumesRequest(typeof(NavigateToPageRequest))]`。一个 Handler 可声明多种请求。
 - 生成工厂会把端点交给目标 Feature。关闭目标时，新请求被拒，发送方可及时结束等待。目标的 `DisposeAsync` 会等已接纳的入站 Handler 退出再释放依赖，包括 Handler 的异步 `finally`。路由 Handler 不应等待自身 Feature 的 `DisposeAsync`。
 - 生成器报 `MVI0029` 时，沿诊断中的构造依赖链检查单例捕获的 Scoped 或 Feature 实例依赖。把持有该依赖的对象注册为 Scoped，或只向单例传入所需的数据。纯 DI 容器和带 Feature 的容器使用同一规则。
-- `Own` 建立所有权树；组合的 `DisposeAsync` 负责关闭所拥有实例。跨 Store 的事务或部分失败策略由具体业务定义。
 - View 的绑定释放与业务 Feature 的关闭是两件事；视图离树不等于销毁业务实例。ViewModel 借用 Store，不负责释放它。
 - Avalonia 宿主传入 `AvaloniaMviUiDispatcher`，窗口关闭时等待组合释放，见 [MainWindow](sample/MiKiNuo.Mvi.Samples.Avalonia/MainWindow.axaml.cs)。
 - Godot 宿主在主线程调用 `GodotMviBootstrapper.Install(root)` 并将返回实例作为 `IMviUiDispatcher` 注册。`Post` 只入队；节点就绪及后续主线程帧负责执行，挂载前或离树后暂不执行，重新挂载后继续处理。永久销毁节点前应先结束业务生产方。

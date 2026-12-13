@@ -14,40 +14,13 @@ public sealed partial class MviDiContainerGenerator
         /// <param name="features">Feature 定义。</param>
         private static void EmitInstanceFactories(StringBuilder builder, IReadOnlyList<Models.MviFeatureInfo> features)
         {
-            if (!features.Any(feature => feature.ViewModel is not null || feature.Declaration is not null))
-            {
-                return;
-            }
+            if (features.Count == 0) return;
 
             foreach (Models.MviFeatureInfo feature in features)
             {
-                if (feature.ViewModel is null && feature.Declaration is null)
-                {
-                    continue;
-                }
-
                 string handle = FeatureInstanceTypeName + (feature.ViewModel is null ? "" : "<" + feature.ViewModel.TypeName + ">");
-                string result = "global::System.Threading.Tasks.ValueTask<" + handle + ">";
-                string endpoint = "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.MviMediatorEndpoint";
-                string method = feature.InstanceMethodName;
+                const string endpoint = "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.MviMediatorEndpoint";
                 string coreMethod = feature.InstanceCoreMethodName;
-                if (feature.Declaration is null)
-                {
-                builder.AppendLine("    /// <summary>以默认状态创建独立 Feature 实例，接管端点所有权。</summary>");
-                builder.AppendLine("    /// <param name=\"endpoint\">该实例独占的中介端点。</param>");
-                builder.AppendLine("    /// <returns>拥有独立状态和资源的实例。</returns>");
-                builder.AppendLine("    public " + result + " " + method + "(" + endpoint + " endpoint)");
-                builder.AppendLine("        => " + method + "(endpoint, " + feature.StateTypeName + ".Initial);");
-                builder.AppendLine("    /// <summary>以指定状态创建独立 Feature 实例，失败时回收已创建资源。</summary>");
-                builder.AppendLine("    /// <param name=\"endpoint\">该实例独占的中介端点。</param>");
-                builder.AppendLine("    /// <param name=\"initialState\">不可变初始状态。</param>");
-                builder.AppendLine("    /// <returns>拥有独立状态和资源的实例。</returns>");
-                builder.AppendLine("    public async " + result + " " + method + "(" + endpoint + " endpoint, " + feature.StateTypeName + " initialState)");
-                builder.AppendLine("    {");
-                builder.AppendLine("        (" + handle + " instance, _) = await " + coreMethod + "(endpoint, initialState).ConfigureAwait(false);");
-                builder.AppendLine("        return instance;");
-                builder.AppendLine("    }");
-                }
                 builder.AppendLine("    /// <summary>创建实例并返回实例服务表，供组合构建器完成接线。</summary>");
                 builder.AppendLine("    /// <param name=\"endpoint\">该实例独占的中介端点。</param>");
                 builder.AppendLine("    /// <param name=\"initialState\">不可变初始状态。</param>");
