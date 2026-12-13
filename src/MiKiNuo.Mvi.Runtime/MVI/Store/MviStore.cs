@@ -31,6 +31,13 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     private readonly SemaphoreSlim _executionSlots;
     private readonly IIntentHandler<TIntent, TState> _handler;
     private readonly HashSet<object> _busy = new();
+    internal event Action<object>? DropChanged;
+    internal object? DropKey(Type intentType)
+    {
+        var (policy, group) = _handler.GetConcurrency(intentType);
+        return policy == MviConcurrency.Drop ? (object?)group ?? intentType : null;
+    }
+    internal bool IsBusy(object key) { lock (_gate) return _busy.Contains(key); }
     private readonly Dictionary<object, Context> _latest = new();
     private readonly Dictionary<object, LinkedList<TaskCompletionSource>> _queues = new();
     private readonly int _sequentialCapacity;
@@ -99,7 +106,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     public ValueTask<MviExecutionResult> DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
         => DispatchCore(intent, cancellationToken, false);
 
-    private ValueTask<MviExecutionResult> DispatchCore(TIntent intent, CancellationToken cancellationToken, bool reserved)
+    internal ValueTask<MviExecutionResult> DispatchCore(TIntent intent, CancellationToken cancellationToken, bool reserved, Action? admitted = null)
     {
         ArgumentNullException.ThrowIfNull(intent);
         cancellationToken.ThrowIfCancellationRequested();
@@ -138,13 +145,15 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             }
             _active++;
         }
-        return ExecuteAsync(intent, cancellationToken, policy, key, context);
+        return ExecuteAsync(intent, cancellationToken, policy, key, context, admitted);
     }
-    private async ValueTask<MviExecutionResult> ExecuteAsync(TIntent intent, CancellationToken caller, MviConcurrency policy, object key, Context context)
+    private async ValueTask<MviExecutionResult> ExecuteAsync(TIntent intent, CancellationToken caller, MviConcurrency policy, object key, Context context, Action? admitted)
     {
         using var scope = Target.Begin();
         try
         {
+            admitted?.Invoke();
+            if (policy == MviConcurrency.Drop) DropChanged?.Invoke(key);
             using CancellationTokenSource? linked = context.Source is null && caller.CanBeCanceled
                 ? CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token) : null;
             CancellationToken token = context.Source?.Token ?? linked?.Token ?? _lifetime.Token;
@@ -180,6 +189,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                 else _executionSlots.Release();
                 if (context.Replacement is null) FinishOperation();
             }
+            if (policy == MviConcurrency.Drop) DropChanged?.Invoke(key);
             if (context.Replacement is { } cancellation)
             {
                 try { await cancellation.ConfigureAwait(false); }

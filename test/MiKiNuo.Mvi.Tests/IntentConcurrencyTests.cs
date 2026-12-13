@@ -1,4 +1,7 @@
 using MiKiNuo.Mvi.Abstractions.MVI.Intent;
+using MiKiNuo.Mvi.Abstractions.MVI.Binding;
+using MiKiNuo.Mvi.Binding.Command;
+using MiKiNuo.Mvi.Binding.ViewModel;
 using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
 using TUnit.Assertions;
@@ -19,6 +22,9 @@ internal abstract record Operation : IMviIntent
     /// <summary>按顺序追加明细。</summary>
     /// <param name="Result">明细内容。</param>
     internal sealed record Add(Task<string> Result) : Operation;
+    /// <summary>追加提交时的数量。</summary>
+    /// <param name="Amount">数量草稿。</param>
+    internal sealed record Quantity(string Amount) : Operation;
     /// <summary>默认并行加载。</summary>
     /// <param name="Gate">加载完成信号。</param>
     internal sealed record Load(Task Gate) : Operation;
@@ -29,7 +35,11 @@ internal sealed partial class Operations : MviIntentHandler<CounterState, Operat
     [MviHandle]
     private static Task Load(Operation.Load load) => load.Gate;
 
-    [MviHandle(Concurrency = MviConcurrency.Sequential)]
+    [MviHandle(Concurrency = MviConcurrency.Sequential, Group = "Items")]
+    private static void Append(Operation.Quantity item, IIntentContext<CounterState> context)
+        => context.Reduce(new CounterMutation.Rename(context.State.Label + item.Amount));
+
+    [MviHandle(Concurrency = MviConcurrency.Sequential, Group = "Items")]
     private static async Task Add(Operation.Add add, IIntentContext<CounterState> context)
     {
         string item = await add.Result;
@@ -56,9 +66,57 @@ internal sealed partial class Operations : MviIntentHandler<CounterState, Operat
         => context.Reduce(new CounterMutation.Increment());
 }
 
+internal sealed partial class OperationModel : MviViewModelBase<CounterState, Operation>
+{
+    [MviBind] public partial Task<string> Result { get; set; }
+    [MviCommand(typeof(Operation.Search))] public partial IMviAsyncCommand SearchCommand { get; }
+    [MviBind] public partial string Amount { get; set; }
+    private bool Valid => Amount.Length > 0 && Amount != "0";
+    [MviCommand(typeof(Operation.Quantity), CanExecuteProperty = nameof(Valid), ClearAfterCapture = [nameof(Amount)])]
+    public partial IMviAsyncCommand AddCommand { get; }
+}
+
 /// <summary>由真实生成的 Handler 驱动 Store 调度。</summary>
 public sealed class IntentConcurrencyTests
 {
+    /// <summary>执行名额不足时保留数量，不展示进度。</summary>
+    [Test] public async Task NoExecutionSlotPreservesDraftAsync()
+    {
+        await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer(), maxConcurrentIntents: 1);
+        using OperationModel model = new(store) { Amount = "5" };
+        var gate = TestCheck.Signal();
+        var load = store.DispatchAsync(new Operation.Load(gate.Task));
+        bool notified = false;
+        model.AddCommand.PropertyChanged += (_, _) => notified = true;
+        try
+        {
+            await TestCheck.ThrowsAsync<MviCapacityExceededException>(() => model.AddCommand.ExecuteAsync(null).AsTask());
+            await Assert.That(model.Amount).IsEqualTo("5");
+            await Assert.That(notified).IsFalse();
+        }
+        finally { gate.SetResult(); await load; }
+    }
+    /// <summary>只清理已入队的数量，保留条件失败和队列满时的输入。</summary>
+    [Test] public async Task QueueCapturesQuantityOnlyOnAdmissionAsync()
+    {
+        await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer(), sequentialCapacity: 1);
+        using OperationModel model = new(store) { Amount = "0" };
+        await Assert.That(await model.AddCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.CannotExecute);
+        await Assert.That(model.Amount).IsEqualTo("0");
+        var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = store.DispatchAsync(new Operation.Add(gate.Task));
+        model.Amount = "5";
+        var queued = model.AddCommand.ExecuteAsync(null);
+        try
+        {
+            await Assert.That(model.Amount).IsEqualTo("");
+            model.Amount = "8";
+            await TestCheck.ThrowsAsync<MviCapacityExceededException>(() => model.AddCommand.ExecuteAsync(null).AsTask());
+            await Assert.That(model.Amount).IsEqualTo("8");
+        }
+        finally { gate.SetResult("A"); await first; await queued; }
+        await Assert.That(store.CurrentState.Label).IsEqualTo("A5");
+    }
     /// <summary>并行加载占用独立名额，失败后释放名额和组。</summary>
     [Test] public async Task ParallelAndDropReleaseCapacityOnFailureAsync()
     {
@@ -124,12 +182,20 @@ public sealed class IntentConcurrencyTests
     {
         await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer());
         var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var old = store.DispatchAsync(new Operation.Search(gate.Task)).AsTask();
-        try { await store.DispatchAsync(new Operation.Search(Task.FromResult("new"))); }
+        using OperationModel model = new(store) { Result = gate.Task };
+        var old = model.SearchCommand.ExecuteAsync(null).AsTask();
+        try
+        {
+            model.Result = Task.FromResult("new");
+            await Assert.That(model.SearchCommand.CanExecute(null)).IsTrue();
+            await Assert.That(await model.SearchCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.Completed);
+            await Assert.That(model.SearchCommand.IsRunning).IsTrue();
+        }
         finally { gate.SetResult("old"); }
         try { await old; } catch (OperationCanceledException) { }
         await Assert.That(store.CurrentState.Label).IsEqualTo("new");
         await Assert.That(old.IsCanceled).IsTrue();
+        await Assert.That(model.SearchCommand.IsRunning).IsFalse();
     }
 
     /// <summary>同组拒绝优先于容量检查，不影响其他实例。</summary>

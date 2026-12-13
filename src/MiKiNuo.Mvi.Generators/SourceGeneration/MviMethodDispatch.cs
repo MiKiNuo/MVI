@@ -168,14 +168,14 @@ internal static class MviMethodDispatch
             {
                 const string policyType = "global::MiKiNuo.Mvi.Abstractions.MVI.Intent.MviConcurrency";
                 b.AppendLine("    /// <inheritdoc/>");
-                b.AppendLine($"    public override ({policyType} Policy, string? Group) GetConcurrency({S(input)} intent)");
-                b.AppendLine("    {\n        switch (intent)\n        {");
+                b.AppendLine($"    public override ({policyType} Policy, string? Group) GetConcurrency(global::System.Type intentType)");
+                b.AppendLine("    {");
                 foreach (var item in ordered)
                 {
                     string literal = item.Group is null ? "null" : SymbolDisplay.FormatLiteral(item.Group, true);
-                    b.AppendLine($"            case {S(item.Input)} _: return (({policyType}){item.Policy}, {literal});");
+                    b.AppendLine($"        if (typeof({S(item.Input)}).IsAssignableFrom(intentType)) return (({policyType}){item.Policy}, {literal});");
                 }
-                b.AppendLine("            default: return default;\n        }\n    }");
+                b.AppendLine("        return default;\n    }");
             }
             b.AppendLine("}");
         }

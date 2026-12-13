@@ -277,20 +277,29 @@ public sealed class MviCommandTests
         }
         finally { release.TrySetResult(); }
     }
-    /// <summary>按钮和原生事件重复触发同一个命令时只运行一次。</summary>
-    [Test] public async Task RunningCommandRejectsDuplicateExecutionAsync()
+    /// <summary>默认并行命令只在首个开始和最后一个结束时通知进度。</summary>
+    [Test] public async Task RunningCommandTracksParallelExecutionsAsync()
     {
-        TaskCompletionSource release = TestCheck.Signal(); int calls = 0;
-        using MviAsyncCommand command = new(static () => true, async (_, _) => { calls++; await release.Task; return MviExecutionResult.Completed; });
-        Task first = command.ExecuteAsync(null).AsTask();
-        try
+        TaskCompletionSource first = TestCheck.Signal(), second = TestCheck.Signal();
+        using MviAsyncCommand command = new(static () => true, async (gate, _) =>
         {
-            await command.ExecuteAsync(null); command.Execute(null);
-            await Assert.That(calls).IsEqualTo(1);
-            await Assert.That(command.CanExecute(null)).IsFalse();
-        }
-        finally { release.TrySetResult(); await first; }
+            await (Task)gate!;
+            return MviExecutionResult.Completed;
+        });
+        List<bool> progress = [];
+        command.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(command.IsRunning)) progress.Add(command.IsRunning);
+        };
+        var one = command.ExecuteAsync(first.Task);
+        var two = command.ExecuteAsync(second.Task);
+        first.SetResult();
+        await one;
         await Assert.That(command.CanExecute(null)).IsTrue();
+        await Assert.That(command.IsRunning).IsTrue();
+        second.SetResult();
+        await two;
+        await Assert.That(progress.SequenceEqual([true, false])).IsTrue();
     }
     /// <summary>显式异步调用把异常交还给调用方。</summary>
     [Test] public async Task AwaitedExecutionPreservesExceptionAsync()

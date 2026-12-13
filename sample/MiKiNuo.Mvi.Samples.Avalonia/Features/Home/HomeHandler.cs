@@ -7,7 +7,7 @@ public sealed partial class HomeHandler(IMviMediator mediator) : MviIntentHandle
     [MviHandle]
     private void Show(HomeIntent.ShowUser intent, IIntentContext<HomeState> context)
     { context.Reduce(new HomeMutation(intent.DisplayName)); }
-    [MviHandle]
+    [MviHandle(Concurrency = MviConcurrency.Drop)]
     private async ValueTask Logout(HomeIntent.Logout intent, IIntentContext<HomeState> context, CancellationToken token)
     { context.Reduce(new HomeMutation(string.Empty)); await mediator.SendAsync(new NavigateToPageRequest(ShellPage.Login), token); }
     /// <summary>同步接纳通知，不在发布者回调中等待本地业务链。</summary>
