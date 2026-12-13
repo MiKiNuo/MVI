@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Runtime.MVI.Store;
 using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 
 namespace MiKiNuo.Mvi.Binding.EventBinding;
@@ -61,27 +62,15 @@ public sealed class EventBinding<TEvent> : IEventBinding
     public IDisposable Attach(IMviIntentDispatcher dispatcher)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
-        return _source.Subscribe(e => ObserveDispatch(dispatcher.DispatchAsync(_mapper(e))));
+        return _source.Subscribe(value => _ = DispatchAsync(dispatcher, value));
     }
 
-    private static void ObserveDispatch(ValueTask<MviExecutionResult> dispatch)
+    private async Task DispatchAsync(IMviIntentDispatcher dispatcher, TEvent value)
     {
-        if (!dispatch.IsCompletedSuccessfully)
-        {
-            _ = IgnoreReportedFailureAsync(dispatch);
-        }
-    }
-
-    private static async Task IgnoreReportedFailureAsync(ValueTask<MviExecutionResult> dispatch)
-    {
-        try
-        {
-            await dispatch.ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            // IMviIntentDispatcher 已通过 DispatchFailed 报告异常。
-        }
+        ErrorTarget target = dispatcher is MviComponent component ? component.Target : default;
+        using var scope = target.Begin();
+        try { await dispatcher.DispatchAsync(_mapper(value)).ConfigureAwait(false); }
+        catch (Exception error) { target.Report(error, "Binding"); }
     }
 }
 
@@ -98,10 +87,11 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
 {
     private bool _isDisposed;
 
-    /// <summary>
-    /// 当 Intent 派发失败时触发。
-    /// </summary>
-    public event EventHandler<IntentDispatchExceptionEventArgs>? DispatchFailed;
+    internal ErrorTarget Target { get; set; }
+
+    /// <summary>借用调用方的错误流。</summary>
+    /// <param name="errorStream">共享错误流。</param>
+    protected MviComponent(MviErrorStream? errorStream = null) => Target = new(errorStream, GetType());
 
     /// <summary>
     /// 显式实现 <see cref="IMviIntentDispatcher.DispatchAsync"/>。
@@ -142,6 +132,7 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
         IMviIntent intent,
         CancellationToken cancellationToken = default)
     {
+        using var scope = Target.Begin();
         ObjectDisposedException.ThrowIf(_isDisposed, this);
         ArgumentNullException.ThrowIfNull(intent);
 
@@ -151,15 +142,7 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (DispatchFailed is { } handlers)
-            {
-                IntentDispatchExceptionEventArgs error = new(exception, intent.GetType());
-                foreach (EventHandler<IntentDispatchExceptionEventArgs> handler in handlers.GetInvocationList())
-                {
-                    try { handler(this, error); }
-                    catch (Exception) { }
-                }
-            }
+            if (Target.Stream is not null) Target.Report(exception, "Binding", intent.GetType());
             throw;
         }
     }
@@ -177,16 +160,13 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
         }
     }
 
-    private static async Task IgnoreReportedFailureAsync(ValueTask<MviExecutionResult> dispatch)
+    private async Task IgnoreReportedFailureAsync(ValueTask<MviExecutionResult> dispatch)
     {
         try
         {
             await dispatch.ConfigureAwait(false);
         }
-        catch (Exception)
-        {
-            // DispatchIntentAsync 已通过 DispatchFailed 报告异常。
-        }
+        catch (Exception error) { if (Target.Stream is null) Target.Report(error, "Binding"); }
     }
 
     /// <summary>

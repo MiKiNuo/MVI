@@ -73,7 +73,8 @@ public sealed class MviCompositionMediatorTests
         });
         scope.Bind<Query>(sender.InstanceId, target.InstanceId);
         Task<string>? waiting = sendBeforeAttach ? sender.SendAsync(new Query()).AsTask() : null;
-        await using var feature = await new GeneratedMviContainer().CreateLoginInstanceAsync(target);
+        using var app = new GeneratedMviContainer();
+        await using var feature = await app.CreateLoginInstanceAsync(target);
         await feature.Own(dependency);
         waiting ??= sender.SendAsync(new Query()).AsTask();
         Task closing = feature.DisposeAsync().AsTask();

@@ -181,8 +181,6 @@ internal sealed class InitializationStore(IMviStore<CounterState, CounterIntent>
     /// <inheritdoc/>
     public R3.Observable<CounterState> States => throw new InvalidOperationException("subscription unavailable");
     /// <inheritdoc/>
-    public R3.Observable<Exception> Errors => store.Errors;
-    /// <inheritdoc/>
     public ValueTask<MviExecutionResult> DispatchAsync(CounterIntent intent, CancellationToken cancellationToken = default)
         => store.DispatchAsync(intent, cancellationToken);
     /// <inheritdoc/>

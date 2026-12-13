@@ -13,6 +13,4 @@ public interface IMviStore<TState, in TIntent> : IMviIntentSink<TIntent>
     public TState CurrentState { get; }
     /// <summary>获取按提交顺序发布的状态流，新订阅者取得最近已发布状态。</summary>
     public Observable<TState> States { get; }
-    /// <summary>获取已接纳通知的后台失败及观察者错误，不包含意图内容。</summary>
-    public Observable<Exception> Errors { get; }
 }

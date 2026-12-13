@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using R3;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using MiKiNuo.Mvi.Binding.Views;
@@ -23,6 +24,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         AvaloniaXamlLoader.Load(this);
+        _root.Container.Errors.Subscribe(error => System.Diagnostics.Trace.TraceError(
+            $"{error.ComponentType?.Name} {error.Source} {error.Exception.GetType().Name} secondary={error.IsSecondary}"));
         _content = this.FindControl<ContentControl>("RootContent") ?? throw new InvalidOperationException("缺少 RootContent。");
         Opened += InitializeAsync;
         Closing += CloseAsync;
@@ -61,6 +64,6 @@ public sealed partial class MainWindow : Window
             }
         }
         catch (Exception exception) { System.Diagnostics.Trace.TraceError(exception.ToString()); }
-        finally { _views.Clear(); _closed = true; Close(); }
+        finally { _root.Container.Dispose(); _views.Clear(); _closed = true; Close(); }
     }
 }

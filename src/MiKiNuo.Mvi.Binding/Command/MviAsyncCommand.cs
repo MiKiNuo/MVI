@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Runtime.MVI.Store;
 using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using MiKiNuo.Mvi.Binding.Threading;
 using R3;
@@ -6,19 +7,30 @@ namespace MiKiNuo.Mvi.Binding.Command;
 public sealed class MviAsyncCommand : MviCommandBase, IMviAsyncCommand
 {
     private readonly Func<object?, CancellationToken, ValueTask<MviExecutionResult>> _execute;
+    internal ErrorTarget Target { get; set; }
     private int _running;
     /// <summary>创建使用状态流的命令。</summary>
     /// <param name="canExecute">状态流。</param>
     /// <param name="executeAsync">业务执行委托。</param>
     /// <param name="uiDispatcher">UI 调度器。</param>
-    public MviAsyncCommand(Observable<bool> canExecute, Func<object?, CancellationToken, ValueTask<MviExecutionResult>> executeAsync, IMviUiDispatcher? uiDispatcher = null)
-        : base(canExecute, uiDispatcher) => _execute = executeAsync ?? throw new ArgumentNullException(nameof(executeAsync));
+    /// <param name="errorStream">借用的错误流。</param>
+    public MviAsyncCommand(Observable<bool> canExecute, Func<object?, CancellationToken, ValueTask<MviExecutionResult>> executeAsync, IMviUiDispatcher? uiDispatcher = null, MviErrorStream? errorStream = null)
+        : base(canExecute, uiDispatcher)
+    {
+        Target = new(errorStream);
+        _execute = executeAsync ?? throw new ArgumentNullException(nameof(executeAsync));
+    }
     /// <summary>创建使用绑定条件的命令，不为每个命令额外订阅整个 Store。</summary>
     /// <param name="canExecute">可执行条件。</param>
     /// <param name="executeAsync">业务执行委托。</param>
     /// <param name="uiDispatcher">UI 调度器。</param>
-    public MviAsyncCommand(Func<bool> canExecute, Func<object?, CancellationToken, ValueTask<MviExecutionResult>> executeAsync, IMviUiDispatcher? uiDispatcher = null)
-        : base(canExecute, uiDispatcher) => _execute = executeAsync ?? throw new ArgumentNullException(nameof(executeAsync));
+    /// <param name="errorStream">借用的错误流。</param>
+    public MviAsyncCommand(Func<bool> canExecute, Func<object?, CancellationToken, ValueTask<MviExecutionResult>> executeAsync, IMviUiDispatcher? uiDispatcher = null, MviErrorStream? errorStream = null)
+        : base(canExecute, uiDispatcher)
+    {
+        Target = new(errorStream);
+        _execute = executeAsync ?? throw new ArgumentNullException(nameof(executeAsync));
+    }
     /// <summary>获取当前是否有操作正在执行。</summary>
     public bool IsRunning => Volatile.Read(ref _running) != 0;
     /// <summary>同时检查业务条件与原子执行状态。</summary>
@@ -35,33 +47,39 @@ public sealed class MviAsyncCommand : MviCommandBase, IMviAsyncCommand
             if (!execution.IsCompletedSuccessfully) _ = ObserveAsync(execution);
         }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { RaiseUnhandledException(exception, null); }
+        catch (Exception exception) { if (Target.Stream is null) Target.Report(exception, "Command"); }
     }
     /// <summary>显式异步调用保留异常和取消语义；重复提交返回并发拒绝。</summary>
     /// <param name="parameter">快照构造的 payload。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>完整业务任务。</returns>
-    public ValueTask<MviExecutionResult> ExecuteAsync(object? parameter, CancellationToken cancellationToken = default)
+    public async ValueTask<MviExecutionResult> ExecuteAsync(object? parameter, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
-        if (!base.CanExecute(parameter)) return ValueTask.FromResult(MviExecutionResult.CannotExecute);
-        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
-            return ValueTask.FromResult(MviExecutionResult.Dropped);
+        using var scope = Target.Begin();
         try
         {
-            NotifyRunningChanged();
-            return AwaitExecutionAsync(_execute(parameter, cancellationToken));
+            cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfDisposed();
+            if (!base.CanExecute(parameter)) return MviExecutionResult.CannotExecute;
+            if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) return MviExecutionResult.Dropped;
+            try
+            {
+                NotifyRunningChanged();
+                return await _execute(parameter, cancellationToken).ConfigureAwait(false);
+            }
+            finally { Finish(); }
         }
-        catch { Finish(); throw; }
+        catch (Exception error)
+        {
+            if (Target.Stream is not null) Target.Report(error, "Command");
+            throw;
+        }
     }
-    private async ValueTask<MviExecutionResult> AwaitExecutionAsync(ValueTask<MviExecutionResult> pending)
-    { try { return await pending.ConfigureAwait(false); } finally { Finish(); } }
     private async Task ObserveAsync(ValueTask<MviExecutionResult> pending)
     {
         try { await pending.ConfigureAwait(false); }
         catch (OperationCanceledException) { }
-        catch (Exception exception) { RaiseUnhandledException(exception, null); }
+        catch (Exception exception) { if (Target.Stream is null) Target.Report(exception, "Command"); }
     }
     private void Finish()
     {

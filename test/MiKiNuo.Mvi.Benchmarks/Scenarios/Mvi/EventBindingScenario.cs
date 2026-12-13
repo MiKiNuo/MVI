@@ -117,12 +117,7 @@ public sealed class EventBindingScenario : IDisposable
         }
 
         /// <summary>
-        /// 派发失败时触发（与 <see cref="MviComponent"/> 契约一致）。
-        /// </summary>
-        public event EventHandler<IntentDispatchExceptionEventArgs>? DispatchFailed;
-
-        /// <summary>
-        /// 把非泛型意图转发到强类型 Store，失败时报告并重抛。
+        /// 把非泛型意图转发到强类型 Store。
         /// </summary>
         /// <param name="intent">意图。</param>
         /// <param name="cancellationToken">取消标记。</param>
@@ -139,15 +134,7 @@ public sealed class EventBindingScenario : IDisposable
                     nameof(intent));
             }
 
-            try
-            {
-                return await _store.DispatchAsync(minimalIntent, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                DispatchFailed?.Invoke(this, new IntentDispatchExceptionEventArgs(exception, intent.GetType()));
-                throw;
-            }
+            return await _store.DispatchAsync(minimalIntent, cancellationToken).ConfigureAwait(false);
         }
     }
 }

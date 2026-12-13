@@ -1,3 +1,4 @@
+using R3;
 using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using System.Collections.Concurrent;
 using MiKiNuo.Mvi.Abstractions.MVI.Binding;
@@ -18,10 +19,11 @@ public sealed class BindingLifetimeTests
     {
         InvalidOperationException expected = new("dispatch");
         TaskCompletionSource release = TestCheck.Signal();
-        using FailingComponent component = new(async () => { await release.Task; throw expected; });
-        IntentDispatchExceptionEventArgs? reported = null;
-        component.DispatchFailed += (_, _) => throw new InvalidOperationException("observer");
-        component.DispatchFailed += (_, error) => reported = error;
+        using var stream = new MviErrorStream();
+        using FailingComponent component = new(stream, async () => { await release.Task; throw expected; });
+        MviError? reported = null;
+        using var broken = stream.Errors.Subscribe(_ => throw new InvalidOperationException("observer"));
+        using var subscription = stream.Errors.Subscribe(error => reported = error);
         Task dispatch = component.GetIntentDispatcher().DispatchAsync(new SensitiveIntent("password")).AsTask();
         try
         {
@@ -30,7 +32,7 @@ public sealed class BindingLifetimeTests
             await Assert.That(actual).IsSameReferenceAs(expected);
             await Assert.That(reported!.Exception).IsSameReferenceAs(expected);
             await Assert.That(reported.IntentType).IsEqualTo(typeof(SensitiveIntent));
-            await Assert.That(typeof(IntentDispatchExceptionEventArgs).GetProperty("Intent")).IsNull();
+            await Assert.That(typeof(MviError).GetProperty("Intent")).IsNull();
         }
         finally { release.TrySetResult(); }
     }
@@ -39,9 +41,10 @@ public sealed class BindingLifetimeTests
     [Test] public async Task DispatchCancellationIsNotReportedAsync()
     {
         OperationCanceledException expected = new();
-        using FailingComponent component = new(() => ValueTask.FromException(expected));
+        using var stream = new MviErrorStream();
+        using FailingComponent component = new(stream, () => ValueTask.FromException(expected));
         int reports = 0;
-        component.DispatchFailed += (_, _) => reports++;
+        using var subscription = stream.Errors.Subscribe(_ => reports++);
         OperationCanceledException actual = await TestCheck.ThrowsAsync<OperationCanceledException>(() =>
             component.GetIntentDispatcher().DispatchAsync(new SensitiveIntent("password")).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
         await Assert.That(actual).IsSameReferenceAs(expected);
@@ -53,8 +56,9 @@ public sealed class BindingLifetimeTests
     private sealed record SensitiveIntent(string Password) : MiKiNuo.Mvi.Abstractions.MVI.Intent.IMviIntent;
 
     /// <summary>通过公开派发入口验证受控异步故障。</summary>
+    /// <param name="stream">共享错误流。</param>
     /// <param name="dispatch">受控派发操作。</param>
-    private sealed class FailingComponent(Func<ValueTask> dispatch) : MviComponent
+    private sealed class FailingComponent(MviErrorStream stream, Func<ValueTask> dispatch) : MviComponent(stream)
     {
         /// <inheritdoc/>
         protected override async ValueTask<MviExecutionResult> DispatchCoreAsync(MiKiNuo.Mvi.Abstractions.MVI.Intent.IMviIntent intent, CancellationToken cancellationToken)

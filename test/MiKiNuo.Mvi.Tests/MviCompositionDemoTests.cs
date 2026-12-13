@@ -13,7 +13,7 @@ public sealed class MviCompositionDemoTests
     [Test]
     public async Task ReusableSearchAndWorkspacesStayIndependentAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
         await using MedicineSearchComposition standalone = await container.CreateMedicineSearchCompositionAsync();
         await using PrescriptionComposition first = await container.CreatePrescriptionCompositionAsync();
         await using PrescriptionComposition second = await container.CreatePrescriptionCompositionAsync();
@@ -33,7 +33,7 @@ public sealed class MviCompositionDemoTests
     [Test]
     public async Task ParentReceivesLocalSummaryNotificationAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
         await using PrescriptionComposition composition = await container.CreatePrescriptionCompositionAsync();
         TaskCompletionSource received = new(TaskCreationOptions.RunContinuationsAsynchronously);
         composition.PrescriptionWorkspace.ViewModel.PropertyChanged += (_, _) =>
@@ -51,7 +51,7 @@ public sealed class MviCompositionDemoTests
     [Test]
     public async Task SelectionUpdatesDetailsAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
         await using PrescriptionComposition composition = await container.CreatePrescriptionCompositionAsync();
 
         await composition.MedicineSearch.ViewModel.GetIntentDispatcher().DispatchAsync(new MedicineSearchIntent.Search("甲"));
@@ -67,7 +67,7 @@ public sealed class MviCompositionDemoTests
     [Test]
     public async Task GeneratedCommandsSeparateDraftAndControlPayloadAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
         await using MedicineSearchComposition composition = await container.CreateMedicineSearchCompositionAsync();
         MedicineSearchViewModel model = composition.MedicineSearch.ViewModel;
 
