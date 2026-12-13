@@ -31,15 +31,20 @@ public sealed partial class MviDiContainerGenerator
         {
             foreach (Models.CompositionInfo composition in compositions)
             {
+                var root = composition.Members[0].Feature;
+                bool tree = root.Declaration is not null;
+                string result = tree ? "global::MiKiNuo.Mvi.Runtime.MVI.Composition.IMviComponent" +
+                    (root.ViewModel is null ? "" : "<" + root.ViewModel.TypeName + ">") : composition.TypeName;
                 builder.AppendLine("    /// <summary>");
                 builder.AppendLine("    /// 创建 " + composition.Name + " 组合：组合范围、成员实例与通信接线一次完成。");
                 builder.AppendLine("    /// </summary>");
                 builder.AppendLine("    /// <returns>接线完成的组合句柄。</returns>");
-                builder.AppendLine("    public async global::System.Threading.Tasks.ValueTask<" + composition.TypeName + "> Create"
-                    + composition.Name + "Async()");
+                builder.AppendLine("    public async global::System.Threading.Tasks.ValueTask<" + result + "> Create"
+                    + (tree ? root.FeatureName + "Component" : composition.Name) + "Async()");
                 builder.AppendLine("    {");
                 builder.AppendLine("        " + CompositionScopeTypeName + " scope = new();");
-                builder.AppendLine("        global::System.Collections.Generic.List<" + FeatureInstanceTypeName + "> created = new();");
+                builder.AppendLine(tree ? "        " + FeatureInstanceTypeName + "? created = null;" :
+                    "        global::System.Collections.Generic.List<" + FeatureInstanceTypeName + "> created = new();");
                 builder.AppendLine("        try");
                 builder.AppendLine("        {");
 
@@ -48,11 +53,16 @@ public sealed partial class MviDiContainerGenerator
                     string variableName = member.VariableName;
                     builder.AppendLine("            " + MediatorEndpointTypeName + " " + variableName
                         + "Endpoint = scope.CreateEndpoint(global::System.Guid.NewGuid());");
-                    builder.AppendLine("            (" + FeatureInstanceTypeName + "<" + member.Feature.ViewModel!.TypeName + "> "
-                        + variableName + ", InstanceServices " + variableName + "Services) =");
+                    builder.AppendLine("            var (" + variableName + ", " + variableName + "Services) =");
                     builder.AppendLine("                await " + member.Feature.InstanceCoreMethodName + "("
                         + variableName + "Endpoint, " + member.Feature.StateTypeName + ".Initial).ConfigureAwait(false);");
-                    builder.AppendLine("            created.Add(" + variableName + ");");
+                    if (!tree) builder.AppendLine("            created.Add(" + variableName + ");");
+                    else if (member.Parent is null)
+                    {
+                        builder.AppendLine("            created = node0;");
+                        builder.AppendLine("            await node0.Own(scope).ConfigureAwait(false);");
+                    }
+                    else builder.AppendLine("            await " + member.Parent.VariableName + ".Own(" + variableName + ").ConfigureAwait(false);");
                 }
 
                 foreach (Models.CompositionRouteInfo route in composition.Routes)
@@ -76,7 +86,7 @@ public sealed partial class MviDiContainerGenerator
                         + subscription.Subscriber.Feature.Handler!.TypeName + ">()." + subscription.AcceptorMethodName + "(notification));");
                 }
 
-                builder.AppendLine("            return new " + composition.TypeName + "(scope, "
+                builder.AppendLine(tree ? "            return node0;" : "            return new " + composition.TypeName + "(scope, "
                     + string.Join(", ", composition.Members.Select(member => member.VariableName)) + ");");
                 builder.AppendLine("        }");
                 builder.AppendLine("        catch (global::System.Exception failure)");
@@ -84,7 +94,8 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("            global::System.Exception? cleanupFailure = null;");
                 builder.AppendLine("            try");
                 builder.AppendLine("            {");
-                builder.AppendLine("                await " + composition.TypeName + ".DisposeMembersAsync(created, scope).ConfigureAwait(false);");
+                builder.AppendLine(tree ? "                if (created is null) scope.Dispose(); else await created.DisposeAsync().ConfigureAwait(false);" :
+                    "                await " + composition.TypeName + ".DisposeMembersAsync(created, scope).ConfigureAwait(false);");
                 builder.AppendLine("            }");
                 builder.AppendLine("            catch (global::System.Exception cleanup) { cleanupFailure = cleanup; }");
                 builder.AppendLine("            if (cleanupFailure is null)");
@@ -106,6 +117,7 @@ public sealed partial class MviDiContainerGenerator
         /// <returns>生成的 C# 源码；无组合时为 null。</returns>
         public static string? GenerateCompositionHandlesSource(IReadOnlyList<Models.CompositionInfo> compositions)
         {
+            compositions = compositions.Where(item => item.Members[0].Feature.Declaration is null).ToArray();
             if (compositions.Count == 0)
             {
                 return null;

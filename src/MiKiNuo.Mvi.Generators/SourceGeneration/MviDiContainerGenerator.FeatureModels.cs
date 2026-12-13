@@ -9,6 +9,7 @@ public sealed partial class MviDiContainerGenerator
             FeatureComponentInfo reducer, FeatureComponentInfo handler, FeatureComponentInfo? viewModel,
             IReadOnlyList<FeatureComponentInfo> middlewares)
         {
+            public Microsoft.CodeAnalysis.INamedTypeSymbol? Declaration { get; set; }
             public string FeatureName { get; } = featureName;
             public string StateTypeName { get; } = stateTypeName;
             public string IntentTypeName { get; } = intentTypeName;

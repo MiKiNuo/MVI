@@ -74,7 +74,7 @@ public sealed class MviCompositeSlotBindingGenerator : IIncrementalGenerator
             foreach (KeyValuePair<INamedTypeSymbol, List<SlotFieldModel>> group in grouped)
             {
                 productionContext.CancellationToken.ThrowIfCancellationRequested();
-                SlotGenerationModel? model = Analysis.BuildGenerationModel(group.Value, productionContext.CancellationToken);
+                SlotGenerationModel? model = Analysis.BuildGenerationModel(group.Value, productionContext);
                 if (model is null)
                 {
                     continue;
@@ -255,8 +255,9 @@ public sealed class MviCompositeSlotBindingGenerator : IIncrementalGenerator
         /// </summary>
         public static SlotGenerationModel? BuildGenerationModel(
             List<SlotFieldModel> slotsForClass,
-            CancellationToken cancellationToken)
+            SourceProductionContext context)
         {
+            CancellationToken cancellationToken = context.CancellationToken;
             cancellationToken.ThrowIfCancellationRequested();
 
             if (slotsForClass.Count == 0)
@@ -276,6 +277,14 @@ public sealed class MviCompositeSlotBindingGenerator : IIncrementalGenerator
             INamedTypeSymbol? viewModelType = ResolveViewModelType(containingType, platform, cancellationToken);
             if (viewModelType is null)
             {
+                return null;
+            }
+
+            if (viewModelType.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
+                "MiKiNuo.Mvi.Abstractions.DI.MviComponentAttribute"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(MviDiContainerGenerator.FeatureAnalysis.Invalid,
+                    containingType.Locations.FirstOrDefault(), "MviComponent 不允许使用旧 MviSlot 工厂，请只在父组件声明子组件。"));
                 return null;
             }
 

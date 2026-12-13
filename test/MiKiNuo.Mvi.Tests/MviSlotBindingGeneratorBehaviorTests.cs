@@ -11,6 +11,16 @@ namespace MiKiNuo.Mvi.Tests;
 /// </summary>
 public sealed class MviSlotBindingGeneratorBehaviorTests
 {
+    /// <summary>新组件不能再由旧槽位工厂创建第二批成员。</summary>
+    [Test]
+    public async Task ComponentRejectsLegacySlotFactoryAsync()
+    {
+        string source = StubDefinitions + "\n" + SlotSourceWithoutObserves.Replace("public class TestViewModel",
+            "[MiKiNuo.Mvi.Abstractions.DI.MviComponent] public class TestViewModel");
+        var result = GeneratorTestHost.RunGenerator<MviCompositeSlotBindingGenerator>(source, GeneratorTestHost.FrameworkReferences);
+        await Assert.That(result.Diagnostics.Any(diagnostic => diagnostic.Id == "MVI0202")).IsTrue();
+    }
+
     /// <summary>
     /// 验证含 <c>[MviSlot]</c> 字段的 Avalonia View
     /// 触发生成器产出槽位挂载代码。

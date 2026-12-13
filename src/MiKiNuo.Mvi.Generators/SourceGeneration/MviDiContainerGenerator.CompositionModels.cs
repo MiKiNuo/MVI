@@ -63,6 +63,7 @@ public sealed partial class MviDiContainerGenerator
         /// </summary>
         public sealed class CompositionMemberInfo
         {
+            internal CompositionMemberInfo? Parent { get; set; }
             /// <summary>
             /// 初始化成员实例装配信息。
             /// </summary>

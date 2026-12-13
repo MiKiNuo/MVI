@@ -14,23 +14,25 @@ public sealed partial class MviDiContainerGenerator
         /// <param name="features">Feature 定义。</param>
         private static void EmitInstanceFactories(StringBuilder builder, IReadOnlyList<Models.MviFeatureInfo> features)
         {
-            if (!features.Any(feature => feature.ViewModel is not null))
+            if (!features.Any(feature => feature.ViewModel is not null || feature.Declaration is not null))
             {
                 return;
             }
 
             foreach (Models.MviFeatureInfo feature in features)
             {
-                if (feature.ViewModel is null)
+                if (feature.ViewModel is null && feature.Declaration is null)
                 {
                     continue;
                 }
 
-                string handle = "global::MiKiNuo.Mvi.Runtime.MVI.Composition.MviFeatureInstance<" + feature.ViewModel.TypeName + ">";
+                string handle = FeatureInstanceTypeName + (feature.ViewModel is null ? "" : "<" + feature.ViewModel.TypeName + ">");
                 string result = "global::System.Threading.Tasks.ValueTask<" + handle + ">";
                 string endpoint = "global::MiKiNuo.Mvi.Runtime.MVI.Mediator.MviMediatorEndpoint";
                 string method = feature.InstanceMethodName;
                 string coreMethod = feature.InstanceCoreMethodName;
+                if (feature.Declaration is null)
+                {
                 builder.AppendLine("    /// <summary>以默认状态创建独立 Feature 实例，接管端点所有权。</summary>");
                 builder.AppendLine("    /// <param name=\"endpoint\">该实例独占的中介端点。</param>");
                 builder.AppendLine("    /// <returns>拥有独立状态和资源的实例。</returns>");
@@ -45,6 +47,7 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("        (" + handle + " instance, _) = await " + coreMethod + "(endpoint, initialState).ConfigureAwait(false);");
                 builder.AppendLine("        return instance;");
                 builder.AppendLine("    }");
+                }
                 builder.AppendLine("    /// <summary>创建实例并返回实例服务表，供组合构建器完成接线。</summary>");
                 builder.AppendLine("    /// <param name=\"endpoint\">该实例独占的中介端点。</param>");
                 builder.AppendLine("    /// <param name=\"initialState\">不可变初始状态。</param>");
@@ -72,12 +75,15 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("            services.Factories.Add(typeof(" + feature.StoreTypeName + "), () => new " + store + "(");
                 builder.AppendLine("                initialState, " + handler + ", services.Resolve<" + feature.Reducer.TypeName + ">(),");
                 builder.AppendLine("                new " + middlewareType + "[] { " + string.Join(", ", feature.Middlewares.Select(middleware => "services.Resolve<" + middleware.TypeName + ">()")) + " }));");
-                EmitInstanceComponent(builder, feature.ViewModel);
+                if (feature.ViewModel is not null) EmitInstanceComponent(builder, feature.ViewModel);
                 builder.AppendLine("            " + feature.StoreTypeName + " store = services.Resolve<" + feature.StoreTypeName + ">();");
                 builder.AppendLine("            services.Stops.Add(((" + store + ")store).Stop);");
-                builder.AppendLine("            " + feature.ViewModel.TypeName + " vm = services.Resolve<" + feature.ViewModel.TypeName + ">();");
-                builder.AppendLine("            vm.VerifyBindingsInitialized();");
-                builder.AppendLine("            " + handle + " instance = new(endpoint.InstanceId, vm, services.Resources, services.Stops);");
+                if (feature.ViewModel is not null)
+                {
+                    builder.AppendLine("            " + feature.ViewModel.TypeName + " vm = services.Resolve<" + feature.ViewModel.TypeName + ">();");
+                    builder.AppendLine("            vm.VerifyBindingsInitialized();");
+                }
+                builder.AppendLine("            " + handle + " instance = new(endpoint.InstanceId, " + (feature.ViewModel is null ? "" : "vm, ") + "services.Resources, services.Stops);");
                 builder.AppendLine("            endpoint.AttachTo(instance);");
                 builder.AppendLine("            return (instance, services);");
                 builder.AppendLine("        }");

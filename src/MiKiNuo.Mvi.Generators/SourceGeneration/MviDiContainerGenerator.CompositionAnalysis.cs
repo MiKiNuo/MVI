@@ -119,7 +119,55 @@ public sealed partial class MviDiContainerGenerator
                 }
             }
 
+            var nodes = features.Where(feature => feature.Declaration is not null).ToArray();
+            var children = new Dictionary<Models.MviFeatureInfo, List<Models.MviFeatureInfo>>();
+            var roots = new HashSet<Models.MviFeatureInfo>(nodes);
+            foreach (var node in nodes)
+            {
+                children[node] = new();
+                var attribute = node.Declaration!.GetAttributes().First(item => item.AttributeClass?.ToDisplayString() ==
+                    "MiKiNuo.Mvi.Abstractions.DI.MviComponentAttribute");
+                if (attribute.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Values.IsDefault) continue;
+                foreach (var argument in attribute.ConstructorArguments[0].Values)
+                {
+                    var child = nodes.FirstOrDefault(candidate => SymbolEqualityComparer.Default.Equals(candidate.Declaration, argument.Value as INamedTypeSymbol));
+                    if (child is null)
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(FeatureAnalysis.Invalid, node.Declaration.Locations.FirstOrDefault(),
+                            "子组件必须引用标记 MviComponent 的 ViewModel 或无界面 Handler：" + argument.Value));
+                        continue;
+                    }
+                    children[node].Add(child);
+                    roots.Remove(child);
+                }
+            }
+
+            var visited = new HashSet<Models.MviFeatureInfo>();
+            foreach (var root in nodes.Where(roots.Contains))
+            {
+                var members = new List<Models.CompositionMemberInfo>();
+                var path = new HashSet<Models.MviFeatureInfo>();
+                void Add(Models.MviFeatureInfo node, Models.CompositionMemberInfo? parent)
+                {
+                    if (!path.Add(node))
+                    {
+                        ReportCycle(node);
+                        return;
+                    }
+                    visited.Add(node);
+                    var member = new Models.CompositionMemberInfo(node, "node" + members.Count, node.FeatureName) { Parent = parent };
+                    members.Add(member);
+                    foreach (var child in children[node]) Add(child, member);
+                    path.Remove(node);
+                }
+                Add(root, null);
+                compositions.Add(Connect(root.Declaration!, members, compilation, context));
+            }
+            if (nodes.FirstOrDefault(node => !visited.Contains(node)) is { } cyclic) ReportCycle(cyclic);
             return compositions;
+
+            void ReportCycle(Models.MviFeatureInfo node) => context.ReportDiagnostic(Diagnostic.Create(
+                FeatureAnalysis.Invalid, node.Declaration!.Locations.FirstOrDefault(), "组件归属不能形成环，请检查子组件声明。"));
         }
 
         private static Models.CompositionInfo? CollectComposition(
@@ -163,6 +211,12 @@ public sealed partial class MviDiContainerGenerator
                 string reducerTypeName = reducerType.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat);
                 Models.MviFeatureInfo? feature = features.FirstOrDefault(candidate =>
                     candidate.Handler.TypeName == reducerTypeName);
+                if (feature?.Declaration is not null)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(FeatureAnalysis.Invalid, declaration.Locations.FirstOrDefault(),
+                        "MviComponent 不能再由 MviComposition 组合，请从旧清单中移除 " + reducerType.Name));
+                    continue;
+                }
                 if (feature is null || feature.ViewModel is null)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
@@ -184,6 +238,12 @@ public sealed partial class MviDiContainerGenerator
                 return null;
             }
 
+            return Connect(declaration, members, compilation, context);
+        }
+
+        private static Models.CompositionInfo Connect(INamedTypeSymbol declaration, List<Models.CompositionMemberInfo> members,
+            Compilation compilation, SourceProductionContext context)
+        {
             List<RouteHandlerCandidate> routeHandlers = new();
             List<Models.CompositionSubscriptionInfo> subscriptions = new();
             List<(Models.CompositionMemberInfo Member, INamedTypeSymbol RequestType)> consumers = new();

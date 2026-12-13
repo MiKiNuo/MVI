@@ -12,6 +12,115 @@ namespace MiKiNuo.Mvi.Tests;
 /// </summary>
 public sealed class MviCompositionDiagnosticTests
 {
+    /// <summary>登录只声明界面组件即可独立创建。</summary>
+    [Test]
+    public async Task LoginNeedsNoCompositionAsync()
+    {
+        string source = GeneratedFeatureTests.FeatureSource.Replace("[MviFeature]", "")
+            .Replace("[MviComposition(typeof(TestHandler))]", "")
+            .Replace("public sealed partial class TestViewModel", "[MviComponent] public sealed partial class LoginViewModel")
+            .Replace("TestHandler", "LoginHandler")
+            .Replace("[MviBind] public partial string Text", "[MviBind(nameof(TestState.Count))] public partial int Count { get; }\n[MviBind] public partial string Text") + """
+            public static class InstanceProbe
+            {
+                public static async Task<bool> Run()
+                {
+                    var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
+                    await using var first = await container.CreateLoginComponentAsync();
+                    await using var second = await container.CreateLoginComponentAsync();
+                    first.ViewModel.Text = "alice";
+                    first.ViewModel.Password = "sample";
+                    await first.ViewModel.SubmitCommand.ExecuteAsync(null);
+                    if (first.ViewModel.Count != 1 || second.ViewModel.Count != 0) return false;
+                    await first.DisposeAsync();
+                    return first.IsClosed && !second.IsClosed && first.Id != second.Id && first.ViewModel != second.ViewModel;
+                }
+            }
+            """;
+        await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
+    }
+
+    /// <summary>界面命令只调用本树中的无界面摘要，父组件负责关闭整树。</summary>
+    [Test]
+    public async Task PrescriptionTreeOwnsNestedComponentsAsync()
+    {
+        const string handler = """
+            public sealed partial class DemoHandler(IMviMediator mediator) : MviIntentHandler<DemoState, DemoIntent>
+            {
+                [MviHandle]
+                private async Task Add(DemoIntent.Go intent)
+                {
+                    if (await mediator.SendAsync(new AddItem()) != 1) throw new System.InvalidOperationException();
+                }
+            }
+            """;
+        const string extra = """
+            public sealed record AddItem : IMviRequest<int>;
+            [MviComponent]
+            public sealed partial class SummaryHandler : MviIntentHandler<DemoState, SummaryIntent>, System.IDisposable
+            {
+                public static int Closed;
+                private int count;
+                public void Dispose() => Closed++;
+                [MviRouteHandler(typeof(AddItem))]
+                public ValueTask<int> Add(AddItem item, CancellationToken token) => ValueTask.FromResult(++count);
+                [MviHandle] private static void Go(SummaryIntent intent) { }
+            }
+            """;
+        string source = BuildSource(handler, "", extra)
+            .Replace("public sealed partial class DemoViewModel", "[MviComponent(typeof(SummaryHandler))] public sealed partial class DemoViewModel")
+            .Replace("MviViewModelBase<DemoState, DemoIntent> { }", """
+                MviViewModelBase<DemoState, DemoIntent>
+                {
+                    [MiKiNuo.Mvi.Abstractions.MVI.Binding.MviCommand(typeof(DemoIntent.Go))]
+                    public partial MiKiNuo.Mvi.Binding.Command.IMviAsyncCommand AddCommand { get; }
+                }
+                """)
+            + """
+            namespace TestApp
+            {
+                public sealed record SummaryIntent : IMviIntent;
+                public sealed record Open : IMviIntent;
+                [MviComponent(typeof(DemoViewModel))]
+                public sealed partial class PrescriptionViewModel : MviViewModelBase<DemoState, Open> { }
+                public sealed partial class PrescriptionHandler : MviIntentHandler<DemoState, Open>
+                {
+                    [MviHandle] private static void Handle(Open intent) { }
+                }
+            }
+            public static class InstanceProbe
+            {
+                public static async Task<bool> Run()
+                {
+                    var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
+                    await using var first = await container.CreatePrescriptionComponentAsync();
+                    await using var second = await container.CreatePrescriptionComponentAsync();
+                    var child = (MiKiNuo.Mvi.Runtime.MVI.Composition.IMviComponent<TestApp.DemoViewModel>)first.Children[0];
+                    var other = (MiKiNuo.Mvi.Runtime.MVI.Composition.IMviComponent<TestApp.DemoViewModel>)second.Children[0];
+                    var summary = child.Children[0];
+                    await child.ViewModel.AddCommand.ExecuteAsync(null);
+                    await first.DisposeAsync();
+                    await other.ViewModel.AddCommand.ExecuteAsync(null);
+                    return child.IsClosed && summary.IsClosed && !other.IsClosed && TestApp.SummaryHandler.Closed == 1;
+                }
+            }
+            """;
+        await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
+    }
+
+    /// <summary>组件不得递归包含自身或同时声明旧业务入口。</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task InvalidComponentOwnershipIsRejectedAsync(bool cycle)
+    {
+        string handler = cycle ? BaseHandler.Replace("[MviFeature]", "") : BaseHandler;
+        string attribute = cycle ? "[MviComponent(typeof(DemoViewModel))]" : "[MviComponent]";
+        string source = BuildSource(handler, "").Replace("public sealed partial class DemoViewModel",
+            attribute + " public sealed partial class DemoViewModel");
+        await AssertDiagnosticAsync(source, "MVI0202");
+    }
+
     /// <summary>同一请求契约存在两个提供方时报告 MVI0022。</summary>
     [Test]
     public async Task AmbiguousRouteProviders_Report_MVI0022_Async()

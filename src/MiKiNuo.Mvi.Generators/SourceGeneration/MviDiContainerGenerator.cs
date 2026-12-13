@@ -72,17 +72,14 @@ public sealed partial class MviDiContainerGenerator : IIncrementalGenerator
             System.Collections.Immutable.ImmutableArray<INamedTypeSymbol> compositionSymbols = payload.Runtime.Compositions;
             Compilation compilation = payload.Runtime.Compilation;
 
-            if (discoveredServices.IsDefaultOrEmpty && handlerSymbols.IsDefaultOrEmpty && compositionSymbols.IsDefaultOrEmpty)
-            {
-                return;
-            }
-
             IReadOnlyList<Models.MviFeatureInfo> features = FeatureAnalysis.CollectFeatures(
                 handlerSymbols,
                 componentSymbols.IsDefaultOrEmpty
                     ? System.Array.Empty<INamedTypeSymbol>()
                     : componentSymbols,
                 productionContext);
+
+            if (discoveredServices.IsDefaultOrEmpty && features.Count == 0 && compositionSymbols.IsDefaultOrEmpty) return;
 
             IReadOnlyList<Models.CompositionInfo> compositions = CompositionAnalysis.CollectCompositions(
                 compositionSymbols.IsDefaultOrEmpty

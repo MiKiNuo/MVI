@@ -9,14 +9,31 @@ public sealed partial class MviDiContainerGenerator
 {
     internal static class FeatureAnalysis
     {
-        private static readonly DiagnosticDescriptor Invalid = new(DiagnosticIdCatalog.MviFeatureDeclarationInvalid, "组件装配无效", "{0}", "MviComposition", DiagnosticSeverity.Error, true);
+        internal static readonly DiagnosticDescriptor Invalid = new(DiagnosticIdCatalog.MviFeatureDeclarationInvalid, "组件装配无效", "{0}", "MviComposition", DiagnosticSeverity.Error, true);
         internal static IReadOnlyList<Models.MviFeatureInfo> CollectFeatures(IEnumerable<INamedTypeSymbol> handlers,
             IReadOnlyList<INamedTypeSymbol> candidates, SourceProductionContext context)
         {
             var result = new List<Models.MviFeatureInfo>();
             var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             var classes = candidates.Distinct(SymbolEqualityComparer.Default).OfType<INamedTypeSymbol>().Where(c => !c.IsAbstract && !c.IsStatic && c.Arity == 0).ToArray();
-            foreach (INamedTypeSymbol handler in handlers)
+            const string handlerBase = "MiKiNuo.Mvi.Runtime.MVI.Intent.MviIntentHandler";
+            var declarations = new Dictionary<INamedTypeSymbol, INamedTypeSymbol>(SymbolEqualityComparer.Default);
+            foreach (var entry in classes.Where(type => type.GetAttributes().Any(attribute =>
+                attribute.AttributeClass?.ToDisplayString() == "MiKiNuo.Mvi.Abstractions.DI.MviComponentAttribute")))
+            {
+                var model = FindBase(entry, "MiKiNuo.Mvi.Binding.ViewModel.MviViewModelBase", 2);
+                var matches = classes.Where(type => FindBase(type, handlerBase, 2) is INamedTypeSymbol contract &&
+                    (model is null ? SymbolEqualityComparer.Default.Equals(type, entry) :
+                        Enumerable.SequenceEqual(contract.TypeArguments, model.TypeArguments, SymbolEqualityComparer.Default))).ToArray();
+                if (matches.Length != 1 || handlers.Contains(matches[0], SymbolEqualityComparer.Default) || declarations.ContainsKey(matches[0]))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Invalid, entry.Locations.FirstOrDefault(),
+                        "组件需要唯一匹配的 Handler，不可重复声明组件或同时使用 MviFeature。"));
+                    continue;
+                }
+                declarations.Add(matches[0], entry);
+            }
+            foreach (INamedTypeSymbol handler in handlers.Concat(declarations.Keys))
             {
                 if (!seen.Add(handler)) continue;
                 void Error(string message) => context.ReportDiagnostic(Diagnostic.Create(Invalid, handler.Locations.FirstOrDefault(), message));
@@ -27,6 +44,8 @@ public sealed partial class MviDiContainerGenerator
                 { Error("组件状态需要公开静态同类型 Initial 属性。"); continue; }
                 var reducers = classes.Where(c => FindBase(c, "MiKiNuo.Mvi.Runtime.MVI.Reducer.MviReducerBase", 1) is INamedTypeSymbol b && SymbolEqualityComparer.Default.Equals(b.TypeArguments[0], state)).ToArray();
                 var viewModels = classes.Where(c => FindBase(c, "MiKiNuo.Mvi.Binding.ViewModel.MviViewModelBase", 2) is INamedTypeSymbol b && SymbolEqualityComparer.Default.Equals(b.TypeArguments[0], state) && SymbolEqualityComparer.Default.Equals(b.TypeArguments[1], intent)).ToArray();
+                declarations.TryGetValue(handler, out var declaration);
+                if (declaration is not null) viewModels = viewModels.Where(type => SymbolEqualityComparer.Default.Equals(type, declaration)).ToArray();
                 if (reducers.Length != 1 || viewModels.Length > 1) { Error("每个 Feature 必须有唯一 Reducer，最多一个默认 ViewModel。"); continue; }
                 var middleware = classes.Where(c => c.AllInterfaces.Any(i => i.Name == "IMviMiddleware" && i.ContainingNamespace.ToDisplayString() == "MiKiNuo.Mvi.Runtime.MVI.Middleware" && i.TypeArguments.Length == 2 && SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], state) && SymbolEqualityComparer.Default.Equals(i.TypeArguments[1], intent))).ToArray();
                 if (middleware.Length > 1 && (middleware.Any(c => Order(c) is null) || middleware.Select(Order).Distinct().Count() != middleware.Length))
@@ -46,7 +65,7 @@ public sealed partial class MviDiContainerGenerator
                         : Component(symbol);
                 }
                 result.Add(new Models.MviFeatureInfo(name, stateName, intentName, Component(reducers[0]), Component(handler), vm,
-                    middleware.OrderBy(c => Order(c) ?? 0).Select(Component).ToArray()));
+                    middleware.OrderBy(c => Order(c) ?? 0).Select(Component).ToArray()) { Declaration = declaration });
             }
             return result;
         }

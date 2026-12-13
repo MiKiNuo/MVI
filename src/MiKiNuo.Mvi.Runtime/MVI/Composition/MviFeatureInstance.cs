@@ -2,8 +2,27 @@ using MiKiNuo.Mvi.Runtime.MVI.Mediator;
 
 namespace MiKiNuo.Mvi.Runtime.MVI.Composition;
 
+/// <summary>组件实例的身份与生命周期。</summary>
+public interface IMviComponent : IAsyncDisposable
+{
+    /// <summary>获取实例标识。</summary>
+    public Guid Id { get; }
+    /// <summary>获取实例是否正在关闭或已关闭。</summary>
+    public bool IsClosed { get; }
+    /// <summary>获取按声明顺序排列的直接子组件。</summary>
+    public IReadOnlyList<IMviComponent> Children { get; }
+}
+
+/// <summary>提供独立绑定模型的界面组件。</summary>
+/// <typeparam name="TViewModel">绑定模型类型。</typeparam>
+public interface IMviComponent<out TViewModel> : IMviComponent
+{
+    /// <summary>获取当前实例的绑定模型。</summary>
+    public TViewModel ViewModel { get; }
+}
+
 /// <summary>拥有一个完整 Feature 的资源与生命周期。</summary>
-public abstract class MviFeatureInstance : IAsyncDisposable
+public class MviFeatureInstance : IMviComponent
 {
     /// <summary>保护实例树和请求准入，不在锁中执行业务回调。</summary>
     private static readonly object OwnershipGate = new();
@@ -18,7 +37,7 @@ public abstract class MviFeatureInstance : IAsyncDisposable
     /// <param name="id">实例身份。</param>
     /// <param name="resources">按创建顺序排列的独占资源。</param>
     /// <param name="stopActions">释放资源前须执行的停止动作（如 Store 停止准入），按声明顺序调用。</param>
-    protected MviFeatureInstance(Guid id, IReadOnlyList<object> resources, IReadOnlyList<Action>? stopActions = null)
+    public MviFeatureInstance(Guid id, IReadOnlyList<object> resources, IReadOnlyList<Action>? stopActions = null)
     {
         ArgumentNullException.ThrowIfNull(resources);
         if (id == Guid.Empty) throw new ArgumentException("实例标识不能为空。", nameof(id));
@@ -38,6 +57,12 @@ public abstract class MviFeatureInstance : IAsyncDisposable
 
     /// <summary>获取实例是否已开始关闭。</summary>
     public bool IsClosed { get { lock (OwnershipGate) return _disposeTask is not null; } }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<IMviComponent> Children
+    {
+        get { lock (OwnershipGate) return _resources.OfType<MviFeatureInstance>().ToArray(); }
+    }
 
     internal void AttachEndpoint(MviMediatorEndpoint endpoint)
     {
@@ -158,7 +183,7 @@ public abstract class MviFeatureInstance : IAsyncDisposable
 
 /// <summary>提供强类型视图模型的 Feature 实例。</summary>
 /// <typeparam name="TViewModel">视图模型类型。</typeparam>
-public sealed class MviFeatureInstance<TViewModel> : MviFeatureInstance
+public sealed class MviFeatureInstance<TViewModel> : MviFeatureInstance, IMviComponent<TViewModel>
 {
     /// <summary>建立视图模型与按创建顺序排列的独占资源的所有权。</summary>
     /// <param name="id">实例身份。</param>
