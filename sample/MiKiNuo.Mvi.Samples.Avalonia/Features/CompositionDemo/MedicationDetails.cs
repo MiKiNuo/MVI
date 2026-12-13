@@ -36,7 +36,9 @@ public sealed partial class MedicationDetailsHandler(MviMediatorEndpoint endpoin
     {
         if (context.State.Names.Contains(request.Name)) return new(false, "药品已添加。");
         context.Reduce(new MedicationDetailsMutation(request.Name));
-        var report = await endpoint.PublishAsync(new MedicineAdded(request.Name, context.State.Names.Length), token).ConfigureAwait(false);
+        MedicineAdded added = new(request.Name, context.State.Names.Length);
+        var report = await endpoint.PublishAsync(added, token).ConfigureAwait(false);
+        context.Emit(added);
         return new(true, report.Deliveries.Any(static delivery => delivery.Status != MviNotificationDeliveryStatus.Accepted)
             ? "明细已更新，但摘要未全部接纳；请重新查询摘要。" : null);
     }

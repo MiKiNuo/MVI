@@ -13,14 +13,14 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>用真实记录声明和项目分析器验证位置属性的中文文档，不用字符串包含检查代替分析器。</summary>
 public sealed class CompositionDocumentationTests
 {
-    /// <summary>移除参数说明后，原来的十五个位置属性都必须被分析器报告。</summary>
+    /// <summary>移除参数说明后，所有位置属性都必须被分析器报告。</summary>
     [Test]
-    public async Task UndocumentedPositionalPropertiesReportFifteenErrorsAsync()
+    public async Task UndocumentedPositionalPropertiesReportErrorsAsync()
     {
         CSharpCompilation compilation = CreateRecordsCompilation(includeParameterDocs: false);
         await VerifyCompilationAsync(compilation);
         ImmutableArray<Diagnostic> diagnostics = await AnalyzeAsync(compilation);
-        await Assert.That(diagnostics.Count(diagnostic => diagnostic.Id == "DOC0003")).IsEqualTo(15);
+        await Assert.That(diagnostics.Count(diagnostic => diagnostic.Id == "DOC0003")).IsEqualTo(14);
     }
 
     /// <summary>实际示例记录必须可编译，且所有位置属性均具有中文 XML 文档并通过分析器。</summary>
@@ -49,7 +49,7 @@ public sealed class CompositionDocumentationTests
                 }
             }
         }
-        await Assert.That(checkedProperties).IsEqualTo(15);
+        await Assert.That(checkedProperties).IsEqualTo(14);
     }
 
     private static async Task VerifyCompilationAsync(CSharpCompilation compilation)

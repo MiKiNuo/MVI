@@ -9,6 +9,7 @@ using MiKiNuo.Mvi.Platforms.Avalonia.Views;
 using MiKiNuo.Mvi.Platforms.Avalonia.Events;
 using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
+using MiKiNuo.Mvi.Samples.Avalonia.Features.CompositionDemo;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Shell;
 using MiKiNuo.Mvi.Runtime.MVI.Composition;
 using MiKiNuo.Mvi.Binding.Slot;
@@ -19,6 +20,43 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>使用真实 Headless 控件和路由事件验证绑定生命周期。</summary>
 public sealed class AvaloniaBindingTests
 {
+    /// <summary>明细提示随当前视图生效，重挂只恢复列表。</summary>
+    [Test]
+    public async Task DetailsEffectsFollowMountedViewAsync()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApp));
+        using GeneratedMviContainer container = new();
+        await using var first = await container.CreatePrescriptionCompositionAsync();
+        await using var second = await container.CreatePrescriptionCompositionAsync();
+        bool result = await session.Dispatch(async () =>
+        {
+            MedicationDetailsView view = new();
+            Window window = new() { Content = view };
+            window.Show();
+            try
+            {
+                var original = first.MedicationDetails.ViewModel;
+                var current = second.MedicationDetails.ViewModel;
+                view.Bind(original, container);
+                var prompt = view.GetLogicalDescendants().OfType<TextBlock>().First();
+                var list = view.GetLogicalDescendants().OfType<ListBox>().Single();
+                int changes = 0;
+                prompt.PropertyChanged += (_, change) => { if (change.Property == TextBlock.TextProperty && prompt.Text != null) changes++; };
+                await original.GetIntentDispatcher().DispatchAsync(new SubmitMedicine("甲"));
+                if (prompt.Text != "已添加：甲") return false;
+                view.Bind(current, container);
+                await original.GetIntentDispatcher().DispatchAsync(new SubmitMedicine("乙"));
+                window.Content = null;
+                await current.GetIntentDispatcher().DispatchAsync(new SubmitMedicine("丙"));
+                window.Content = view;
+                if (prompt.Text != null || list.ItemCount != 1) return false;
+                await current.GetIntentDispatcher().DispatchAsync(new SubmitMedicine("丁"));
+                return changes == 2 && prompt.Text == "已添加：丁" && list.ItemCount == 2;
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        await Assert.That(result).IsTrue();
+    }
     /// <summary>真实登录布局重挂后仍显示树中草稿，回车与按钮使用同一个业务命令。</summary>
     [Test]
     public async Task LoginSlotRestoresDraftAsync()
