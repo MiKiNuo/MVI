@@ -29,6 +29,11 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _notificationWorker;
     private readonly SemaphoreSlim _executionSlots;
+    private readonly IIntentHandler<TIntent, TState> _handler;
+    private readonly HashSet<object> _busy = new();
+    private readonly Dictionary<object, Context> _latest = new();
+    private readonly Dictionary<object, LinkedList<TaskCompletionSource>> _queues = new();
+    private readonly int _sequentialCapacity;
     private TState _current;
     private int _active;
     private bool _stopping;
@@ -46,19 +51,24 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     /// <param name="errorStream">借用的错误流。</param>
     /// <param name="componentType">所属组件类型。</param>
     /// <param name="instanceId">组件实例标识。</param>
+    /// <param name="sequentialCapacity">每个串行范围的等待数量上限，不含正在执行的操作。</param>
     public MviStore(TState initialState, IIntentHandler<TIntent, TState> handler, IMviReducer<TState> reducer,
         IReadOnlyList<IMviMiddleware<TState, TIntent>>? middlewares = null,
         int notificationCapacity = 64, int maxConcurrentIntents = 64,
-        MviErrorStream? errorStream = null, Type? componentType = null, Guid? instanceId = null)
+        MviErrorStream? errorStream = null, Type? componentType = null, Guid? instanceId = null,
+        int sequentialCapacity = 64)
     {
         ArgumentNullException.ThrowIfNull(initialState);
         ArgumentNullException.ThrowIfNull(handler);
         ArgumentNullException.ThrowIfNull(reducer);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(notificationCapacity);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxConcurrentIntents);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sequentialCapacity);
+        _sequentialCapacity = sequentialCapacity;
         Target = new(errorStream, componentType, instanceId);
         _current = initialState;
         _reducer = reducer;
+        _handler = handler;
         _executionSlots = new(maxConcurrentIntents, maxConcurrentIntents);
         _pipeline = new(middlewares, handler);
         _states = new(initialState);
@@ -87,31 +97,62 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     /// <exception cref="MviCapacityExceededException">在途 Handler 已达上限。</exception>
     /// <exception cref="ObjectDisposedException">Store 已停止准入。</exception>
     public ValueTask<MviExecutionResult> DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
+        => DispatchCore(intent, cancellationToken, false);
+
+    private ValueTask<MviExecutionResult> DispatchCore(TIntent intent, CancellationToken cancellationToken, bool reserved)
     {
         ArgumentNullException.ThrowIfNull(intent);
         cancellationToken.ThrowIfCancellationRequested();
+        MviConcurrency policy;
+        string? group;
+        try { (policy, group) = _handler.GetConcurrency(intent); }
+        catch
+        {
+            if (reserved) _executionSlots.Release();
+            throw;
+        }
+        object key = (object?)group ?? intent.GetType();
+        Context context;
         lock (_gate)
         {
+            if (reserved) _executionSlots.Release();
             ObjectDisposedException.ThrowIf(_stopping, this);
-            if (!_executionSlots.Wait(0, cancellationToken)) throw new MviCapacityExceededException();
+            if (policy == MviConcurrency.Drop && _busy.Contains(key)) return new(MviExecutionResult.Dropped);
+            bool queued = policy == MviConcurrency.Sequential && _queues.ContainsKey(key);
+            if (queued && _queues[key].Count > _sequentialCapacity) throw new MviCapacityExceededException();
+            if (!queued && !_executionSlots.Wait(0, cancellationToken)) throw new MviCapacityExceededException();
+            if (policy == MviConcurrency.Drop) _busy.Add(key);
+            context = new(this);
+            if (policy == MviConcurrency.Sequential)
+            {
+                if (!queued) _queues[key] = new();
+                context.Turn = _queues[key].AddLast(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+                if (!queued) context.Turn.Value.SetResult();
+            }
+            if (policy == MviConcurrency.Latest)
+            {
+                context.Source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+                if (_latest.TryGetValue(key, out var previous))
+                    previous.Replacement = previous.Source!.CancelAsync();
+                _latest[key] = context;
+            }
             _active++;
         }
-        return ExecuteAsync(intent, cancellationToken);
+        return ExecuteAsync(intent, cancellationToken, policy, key, context);
     }
-    private async ValueTask<MviExecutionResult> ExecuteAsync(TIntent intent, CancellationToken caller)
+    private async ValueTask<MviExecutionResult> ExecuteAsync(TIntent intent, CancellationToken caller, MviConcurrency policy, object key, Context context)
     {
-        Context? context = null;
         using var scope = Target.Begin();
         try
         {
-            using CancellationTokenSource? linked = caller.CanBeCanceled
+            using CancellationTokenSource? linked = context.Source is null && caller.CanBeCanceled
                 ? CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token) : null;
-            CancellationToken token = linked?.Token ?? _lifetime.Token;
+            CancellationToken token = context.Source?.Token ?? linked?.Token ?? _lifetime.Token;
+            if (context.Turn is { } turn) await turn.Value.Task.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            context = new(this);
             return await _pipeline.InvokeAsync(intent, context, token, context.Failures).ConfigureAwait(false);
         }
-        catch (Exception error) when (context is not null)
+        catch (Exception error)
         {
             context.Error = error;
             throw;
@@ -121,11 +162,32 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             lock (_gate)
             {
                 // 与 Reduce 使用同一把锁，封住处理结束后偷用上下文的竞态。
-                if (context is not null) context.Closed = true;
-                _executionSlots.Release();
-                if (--_active == 0 && _stopping) _drained.TrySetResult();
+                context.Closed = true;
+                if (context.Source is not null && context.Replacement is null) _latest.Remove(key);
+                if (policy == MviConcurrency.Drop) _busy.Remove(key);
+                if (context.Turn is { } node)
+                {
+                    var queue = _queues[key];
+                    bool running = node == queue.First;
+                    queue.Remove(node);
+                    if (queue.First is null)
+                    {
+                        _queues.Remove(key);
+                        _executionSlots.Release();
+                    }
+                    else if (running) queue.First.Value.SetResult();
+                }
+                else _executionSlots.Release();
+                if (context.Replacement is null) FinishOperation();
             }
-            if (context?.Error is { } error)
+            if (context.Replacement is { } cancellation)
+            {
+                try { await cancellation.ConfigureAwait(false); }
+                catch (Exception exception) { ReportError(exception); }
+                finally { lock (_gate) FinishOperation(); }
+            }
+            context.Source?.Dispose();
+            if (context.Error is { } error)
             {
                 string source = ReferenceEquals(error, context.ReducerError) ? "Reducer" :
                     ReferenceEquals(error, context.Failures.Middleware) ? "Middleware" : "Handler";
@@ -133,7 +195,13 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                 if (context.Failures.Secondary is { } secondary)
                     foreach (Exception cleanup in secondary) Target.Report(cleanup, "Middleware", intent.GetType(), true);
             }
+            if (context.Replacement is not null) throw new OperationCanceledException();
         }
+    }
+
+    private void FinishOperation()
+    {
+        if (--_active == 0 && _stopping) _drained.TrySetResult();
     }
     /// <summary>同步接纳通知；仅保证进入队列，后续失败通过 Errors 报告。</summary>
     /// <param name="intent">通知映射后的本地意图。</param>
@@ -159,9 +227,8 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                         if (_stopping) return;
                         continue;
                     }
-                    _active++;
                 }
-                try { await ExecuteAsync(intent, default).ConfigureAwait(false); }
+                try { await DispatchCore(intent, default, true).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { break; }
                 catch (ObjectDisposedException) when (_lifetime.IsCancellationRequested) { break; }
                 catch (Exception exception) { if (Target.Stream is null) Target.Report(exception, "Handler", intent.GetType()); }
@@ -175,7 +242,8 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         bool publish;
         lock (_gate)
         {
-            if (guard is not null && (_stopping || context.Closed)) return false;
+            if (guard is not null && (_stopping || context.Closed || context.Replacement is not null)) return false;
+            if (context.Replacement is not null) throw new OperationCanceledException();
             ObjectDisposedException.ThrowIf(_stopping, this);
             if (context.Closed) throw new InvalidOperationException("Intent 已结束，不能继续使用它的上下文。");
             if (guard is not null && !guard(_current)) return false;
@@ -252,6 +320,9 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         internal Exception? Error;
         internal Exception? ReducerError;
         internal bool Closed;
+        internal CancellationTokenSource? Source;
+        internal Task? Replacement;
+        internal LinkedListNode<TaskCompletionSource>? Turn;
         public TState State { get { lock (owner._gate) { if (Closed) throw new InvalidOperationException("Intent 已结束。"); return owner._current; } } }
         public void Reduce(IMviMutation<TState> mutation) => owner.Commit(this, null, mutation);
         public bool TryReduce(Func<TState, bool> guard, IMviMutation<TState> mutation)
