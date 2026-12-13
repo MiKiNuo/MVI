@@ -5,6 +5,17 @@ namespace MiKiNuo.Mvi.Runtime.MVI.Composition;
 /// <summary>组件实例的身份与生命周期。</summary>
 public interface IMviComponent : IAsyncDisposable
 {
+    /// <summary>获取工作区内用于请求定位的实例标识。</summary>
+    public Guid InstanceId => Id;
+    /// <summary>获取在父组件内唯一的业务键。</summary>
+    public string? ComponentKey { get; }
+    /// <summary>获取当前实例所属工作区的中介者。</summary>
+    public IMviMediator Mediator { get; }
+    /// <summary>按父组件声明创建并接入一个新子实例。</summary>
+    /// <typeparam name="TComponent">子组件声明类型。</typeparam>
+    /// <param name="componentKey">父组件内可选的业务键。</param>
+    /// <returns>关闭时自动移除的子实例。</returns>
+    public ValueTask<IMviComponent> AddChildAsync<TComponent>(string? componentKey = null);
     /// <summary>获取实例标识。</summary>
     public Guid Id { get; }
     /// <summary>获取实例是否正在关闭或已关闭。</summary>
@@ -32,6 +43,58 @@ public class MviFeatureInstance : IMviComponent
     private Task? _disposeTask;
     private MviMediatorEndpoint? _endpoint;
     private MviFeatureInstance? _owner;
+    private readonly Dictionary<Type, Func<ValueTask<MviFeatureInstance>>> _factories = [];
+    private readonly HashSet<string> _pendingKeys = [];
+
+    /// <inheritdoc/>
+    public string? ComponentKey { get; private set; }
+
+    /// <inheritdoc/>
+    public IMviMediator Mediator => _endpoint ?? throw new InvalidOperationException("组件尚未接入工作区。");
+
+    internal bool IsAvailable
+    {
+        get
+        {
+            lock (OwnershipGate)
+                return !IsClosed && (_owner?.IsAvailable ?? _endpoint?.RequiresParent != true);
+        }
+    }
+
+    /// <summary>由生成容器登记声明的直接子组件工厂。</summary>
+    /// <typeparam name="TComponent">子组件声明类型。</typeparam>
+    /// <param name="factory">同一工作区的实例工厂。</param>
+    public void RegisterChild<TComponent>(Func<ValueTask<MviFeatureInstance>> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        lock (OwnershipGate) _factories.Add(typeof(TComponent), factory);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<IMviComponent> AddChildAsync<TComponent>(string? componentKey = null)
+    {
+        Func<ValueTask<MviFeatureInstance>> factory;
+        lock (OwnershipGate)
+        {
+            ObjectDisposedException.ThrowIf(IsClosed, this);
+            if (!_factories.TryGetValue(typeof(TComponent), out factory!)) throw new InvalidOperationException("未声明此子组件。");
+            if (componentKey is not null && (_resources.OfType<MviFeatureInstance>().Any(child => child.ComponentKey == componentKey && !child.IsClosed) || !_pendingKeys.Add(componentKey)))
+                throw new InvalidOperationException($"子组件键重复：{componentKey}。");
+            _endpoint!.BeginRequest();
+        }
+        try
+        {
+            var child = await factory().ConfigureAwait(false);
+            child.ComponentKey = componentKey;
+            if (!await Own(child).ConfigureAwait(false)) throw new ObjectDisposedException(nameof(MviFeatureInstance));
+            return child;
+        }
+        finally
+        {
+            if (componentKey is not null) lock (OwnershipGate) _pendingKeys.Remove(componentKey);
+            _endpoint.EndRequest();
+        }
+    }
 
     /// <summary>创建实例资源所有者。</summary>
     /// <param name="id">实例身份。</param>
@@ -61,7 +124,7 @@ public class MviFeatureInstance : IMviComponent
     /// <inheritdoc/>
     public IReadOnlyList<IMviComponent> Children
     {
-        get { lock (OwnershipGate) return _resources.OfType<MviFeatureInstance>().ToArray(); }
+        get { lock (OwnershipGate) return _resources.OfType<MviFeatureInstance>().Where(child => !child.IsClosed).ToArray(); }
     }
 
     internal void AttachEndpoint(MviMediatorEndpoint endpoint)
@@ -165,6 +228,11 @@ public class MviFeatureInstance : IMviComponent
         }
 
         _lifetime.Dispose();
+        lock (OwnershipGate)
+        {
+            if (_owner is { IsClosed: false }) _owner._resources.Remove(this);
+            _owner = null;
+        }
         if (failures.Count != 0) throw new AggregateException("实例资源释放失败。", failures);
     }
 

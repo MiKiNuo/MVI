@@ -99,9 +99,27 @@ public sealed class MviCompositionDiagnosticTests
                     var other = (MiKiNuo.Mvi.Runtime.MVI.Composition.IMviComponent<TestApp.DemoViewModel>)second.Children[0];
                     var summary = child.Children[0];
                     await child.ViewModel.AddCommand.ExecuteAsync(null);
+                    await summary.DisposeAsync();
+                    if (child.Children.Count != 0) return false;
+                    var western = await child.AddChildAsync<TestApp.SummaryHandler>("西药");
+                    var herbal = await child.AddChildAsync<TestApp.SummaryHandler>("中药");
+                    var independent = await other.AddChildAsync<TestApp.SummaryHandler>("西药");
+                    if (western.ComponentKey != "西药" || western.InstanceId == independent.InstanceId) return false;
+                    try { await child.AddChildAsync<TestApp.SummaryHandler>("西药"); return false; }
+                    catch (System.InvalidOperationException) { }
+                    if (child.Children.Count != 2) return false;
+                    try { await child.Mediator.SendAsync(new TestApp.AddItem()); return false; }
+                    catch (System.InvalidOperationException) { }
+                    if (await child.Mediator.SendToAsync(herbal.InstanceId, new TestApp.AddItem()) != 1) return false;
+                    if (await child.Mediator.SendToAsync("西药", new TestApp.AddItem()) != 1) return false;
+                    await western.DisposeAsync();
+                    if (await child.Mediator.SendAsync(new TestApp.AddItem()) != 2) return false;
+                    var replacement = await child.AddChildAsync<TestApp.SummaryHandler>("西药");
+                    if (replacement.InstanceId == western.InstanceId || await child.Mediator.SendToAsync("西药", new TestApp.AddItem()) != 1) return false;
+                    await independent.DisposeAsync();
                     await first.DisposeAsync();
                     await other.ViewModel.AddCommand.ExecuteAsync(null);
-                    return child.IsClosed && summary.IsClosed && !other.IsClosed && TestApp.SummaryHandler.Closed == 1;
+                    return child.IsClosed && herbal.IsClosed && replacement.IsClosed && !other.IsClosed && TestApp.SummaryHandler.Closed == 5;
                 }
             }
             """;

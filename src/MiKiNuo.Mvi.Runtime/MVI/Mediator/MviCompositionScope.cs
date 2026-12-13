@@ -27,13 +27,14 @@ public sealed class MviCompositionScope : IDisposable
     /// <summary>创建独占的实例端点。</summary>
     /// <param name="instanceId">不复用的实例标识。</param>
     /// <returns>实例端点。</returns>
-    public MviMediatorEndpoint CreateEndpoint(Guid instanceId)
+    /// <param name="requiresParent">子组件在归属生效前不参与路由。</param>
+    public MviMediatorEndpoint CreateEndpoint(Guid instanceId, bool requiresParent = false)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_used.Add(instanceId)) throw new InvalidOperationException("实例标识不能重复使用。");
-            MviMediatorEndpoint endpoint = new(this, instanceId);
+            MviMediatorEndpoint endpoint = new(this, instanceId) { RequiresParent = requiresParent };
             _members.Add(instanceId, endpoint);
             return endpoint;
         }
@@ -101,8 +102,8 @@ public sealed class MviCompositionScope : IDisposable
         Subscription[] snapshot;
         lock (_gate)
         {
-            GetMember(source);
-            snapshot = _subscriptions.Where(subscription => subscription.NotificationType == typeof(TNotification) && subscription.Target != source).ToArray();
+            ObjectDisposedException.ThrowIf(!GetMember(source).IsAvailable, this);
+            snapshot = _subscriptions.Where(subscription => subscription.NotificationType == typeof(TNotification) && subscription.Target != source && _members[subscription.Target].IsAvailable).ToArray();
         }
         List<MviNotificationDelivery> deliveries = new(snapshot.Length);
         foreach (Subscription subscription in snapshot)
@@ -112,12 +113,12 @@ public sealed class MviCompositionScope : IDisposable
             Action<IMviNotification>? accept;
             lock (_gate)
             {
-                if (cancellationToken.IsCancellationRequested || !_members.ContainsKey(source))
+                if (cancellationToken.IsCancellationRequested || !_members.TryGetValue(source, out var sender) || !sender.IsAvailable)
                 {
                     deliveries.Add(new(subscription.Target, MviNotificationDeliveryStatus.NotAttempted));
                     continue;
                 }
-                if (!_members.ContainsKey(subscription.Target))
+                if (!_members.TryGetValue(subscription.Target, out var receiver) || !receiver.IsAvailable)
                 {
                     deliveries.Add(new(subscription.Target, MviNotificationDeliveryStatus.Closed));
                     continue;
@@ -182,8 +183,10 @@ public sealed class MviCompositionScope : IDisposable
     /// <param name="request">请求契约。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>业务响应。</returns>
+    /// <param name="explicitTarget">指定实例时跳过自动匹配。</param>
+    /// <param name="componentKey">按业务键限定候选范围。</param>
     [SuppressMessage("Reliability", "CA2000", Justification = "链接 CTS 的所有权转移给处理器完成 continuation，处理器完成后必定释放。")]
-    internal async ValueTask<TResponse> SendAsync<TResponse>(Guid source, IMviRequest<TResponse> request, CancellationToken cancellationToken)
+    internal async ValueTask<TResponse> SendAsync<TResponse>(Guid source, IMviRequest<TResponse> request, CancellationToken cancellationToken, Guid? explicitTarget = null, string? componentKey = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         Route route;
@@ -192,9 +195,24 @@ public sealed class MviCompositionScope : IDisposable
         lock (_gate)
         {
             MviMediatorEndpoint origin = GetMember(source);
-            if (!_bindings.TryGetValue((source, request.GetType()), out Guid target)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
-            destination = GetMember(target);
+            ObjectDisposedException.ThrowIf(!origin.IsAvailable, origin);
+            Guid target;
+            if (explicitTarget.HasValue) target = explicitTarget.Value;
+            else if (componentKey is not null || !_bindings.TryGetValue((source, request.GetType()), out target))
+            {
+                Guid? candidate = null;
+                foreach (var key in _routes.Keys)
+                {
+                    if (key.Request != request.GetType() || key.Target == source || !_members[key.Target].IsAvailable) continue;
+                    if (componentKey is not null && _members[key.Target].Owner?.ComponentKey != componentKey) continue;
+                    if (candidate.HasValue) throw new InvalidOperationException($"请求 {key.Request} 有多个接收方，请指定目标实例。");
+                    candidate = key.Target;
+                }
+                target = candidate ?? throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
+            }
             if (!_routes.TryGetValue((target, request.GetType()), out Route? found)) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
+            destination = GetMember(target);
+            if (!destination.IsAvailable) throw new MviMediatorRouteNotFoundException(request.GetType(), typeof(TResponse));
             route = found;
             destination.BeginRequest();
             try { lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, origin.Lifetime.Token, destination.Lifetime.Token); }
