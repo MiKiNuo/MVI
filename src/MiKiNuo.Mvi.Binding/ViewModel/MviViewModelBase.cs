@@ -121,11 +121,11 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     protected void ProposeStateChange(TIntent intent, string propertyName, Action<TState> restore)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        ValueTask dispatch = DispatchIntentAsync(intent);
+        ValueTask<MviExecutionResult> dispatch = DispatchIntentAsync(intent);
         if (dispatch.IsCompletedSuccessfully) { RestoreProjection(propertyName, restore); return; }
         _ = RestoreAfterDispatchAsync(dispatch, propertyName, restore);
     }
-    private async Task RestoreAfterDispatchAsync(ValueTask dispatch, string propertyName, Action<TState> restore)
+    private async Task RestoreAfterDispatchAsync(ValueTask<MviExecutionResult> dispatch, string propertyName, Action<TState> restore)
     {
         try { await dispatch.ConfigureAwait(false); }
         catch (Exception) { /* 失败已由 DispatchIntentAsync 报告；仍按已提交状态恢复显示。 */ }
@@ -151,13 +151,13 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     /// <param name="intent">快照意图。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>完整业务任务。</returns>
-    protected ValueTask DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
+    protected ValueTask<MviExecutionResult> DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
         => DispatchIntentAsync(intent, cancellationToken);
     /// <summary>校验跨平台入口的意图类型并转入 Store。</summary>
     /// <param name="intent">平台输入。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>处理任务。</returns>
-    protected override ValueTask DispatchCoreAsync(IMviIntent intent, CancellationToken cancellationToken)
+    protected override ValueTask<MviExecutionResult> DispatchCoreAsync(IMviIntent intent, CancellationToken cancellationToken)
         => intent is TIntent typed ? Store.DispatchAsync(typed, cancellationToken)
             : throw new ArgumentException("意图不属于当前组件。", nameof(intent));
     /// <summary>派生模型拥有的额外资源清理钩子。</summary>

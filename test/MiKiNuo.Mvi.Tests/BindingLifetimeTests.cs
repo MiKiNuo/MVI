@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using System.Collections.Concurrent;
 using MiKiNuo.Mvi.Abstractions.MVI.Binding;
 using MiKiNuo.Mvi.Binding.Command;
@@ -56,8 +57,8 @@ public sealed class BindingLifetimeTests
     private sealed class FailingComponent(Func<ValueTask> dispatch) : MviComponent
     {
         /// <inheritdoc/>
-        protected override ValueTask DispatchCoreAsync(MiKiNuo.Mvi.Abstractions.MVI.Intent.IMviIntent intent, CancellationToken cancellationToken)
-            => dispatch();
+        protected override async ValueTask<MviExecutionResult> DispatchCoreAsync(MiKiNuo.Mvi.Abstractions.MVI.Intent.IMviIntent intent, CancellationToken cancellationToken)
+            { await dispatch(); return MviExecutionResult.Completed; }
     }
 
     /// <summary>逆序释放所有资源并聚合失败。</summary>

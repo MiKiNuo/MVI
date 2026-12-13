@@ -1,5 +1,4 @@
-using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
-using MiKiNuo.Mvi.Runtime.MVI.Intent;
+using MiKiNuo.Mvi.Runtime.MVI.Middleware;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Home;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
 using TUnit.Assertions;
@@ -78,14 +77,9 @@ public sealed class SampleArgumentValidationTests
         throw new InvalidOperationException("预期拒绝空参数：" + parameterName);
     }
 
-    private sealed class UnusedLoginContext : IIntentContext<LoginState>
+    private sealed class UnusedLoginContext : IMviMiddlewareContext<LoginState>
     {
         /// <inheritdoc/>
         public LoginState State => throw new InvalidOperationException("审计不应读取状态。");
-        /// <inheritdoc/>
-        public void Reduce(IMviMutation<LoginState> mutation) => throw new InvalidOperationException("审计不应修改状态。");
-        /// <inheritdoc/>
-        public bool TryReduce(Func<LoginState, bool> guard, IMviMutation<LoginState> mutation)
-            => throw new InvalidOperationException("审计不应修改状态。");
     }
 }

@@ -183,15 +183,15 @@ public sealed class MviBoundaryAnalyzerTests
         """;
 
     private const string StoreDispatchMembers = """
-        public ValueTask Go() => Store.DispatchAsync(new DemoIntent.Go());
+        public ValueTask<MiKiNuo.Mvi.Abstractions.MVI.Intent.MviExecutionResult> Go() => Store.DispatchAsync(new DemoIntent.Go());
         """;
 
     private const string DispatcherMembers = """
-        public ValueTask Go() => GetIntentDispatcher().DispatchAsync(new DemoIntent.Go());
+        public ValueTask<MiKiNuo.Mvi.Abstractions.MVI.Intent.MviExecutionResult> Go() => GetIntentDispatcher().DispatchAsync(new DemoIntent.Go());
         """;
 
     private const string OwnDispatchMembers = """
-        public ValueTask Go() => DispatchAsync(new DemoIntent.Go());
+        public ValueTask<MiKiNuo.Mvi.Abstractions.MVI.Intent.MviExecutionResult> Go() => DispatchAsync(new DemoIntent.Go());
         """;
 
     private const string DraftMutationMembers = """

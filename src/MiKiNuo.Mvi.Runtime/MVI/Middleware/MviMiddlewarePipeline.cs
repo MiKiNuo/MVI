@@ -18,16 +18,39 @@ internal sealed class MviMiddlewarePipeline<TState, TIntent>
         _handler = handler;
         if (_middlewares.Any(static item => item is null)) throw new ArgumentException("中间件不能包含 null。", nameof(middlewares));
     }
-    internal ValueTask InvokeAsync(TIntent intent, IIntentContext<TState> context, CancellationToken token)
-        => InvokeAtAsync(0, intent, context, token);
-    private ValueTask InvokeAtAsync(int index, TIntent intent, IIntentContext<TState> context, CancellationToken token)
+    internal async ValueTask<MviExecutionResult> InvokeAsync(TIntent intent, IIntentContext<TState> context, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (index == _middlewares.Length) return _handler.HandleAsync(intent, context, token);
+        if (_middlewares.Length == 0)
+        {
+            await _handler.HandleAsync(intent, context, token).ConfigureAwait(false);
+            return MviExecutionResult.Completed;
+        }
+        var scope = new MiddlewareContext(context);
+        await InvokeMiddlewareAsync(0, intent, scope, token).ConfigureAwait(false);
+        if (scope.HandlerStarted) return MviExecutionResult.Completed;
+        token.ThrowIfCancellationRequested();
+        return MviExecutionResult.ShortCircuited;
+    }
+
+    private sealed class MiddlewareContext(IIntentContext<TState> context) : IMviMiddlewareContext<TState>
+    {
+        public TState State => context.State;
+        internal IIntentContext<TState> HandlerContext => context;
+        internal bool HandlerStarted { get; set; }
+    }
+    private ValueTask InvokeAtAsync(int index, TIntent intent, MiddlewareContext context, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (index == _middlewares.Length)
+        {
+            context.HandlerStarted = true;
+            return _handler.HandleAsync(intent, context.HandlerContext, token);
+        }
         return InvokeMiddlewareAsync(index, intent, context, token);
     }
 
-    private ValueTask InvokeMiddlewareAsync(int index, TIntent intent, IIntentContext<TState> context, CancellationToken token)
+    private ValueTask InvokeMiddlewareAsync(int index, TIntent intent, MiddlewareContext context, CancellationToken token)
     {
         var step = new NextStep(() => InvokeAtAsync(index + 1, intent, context, token));
         Task middleware;

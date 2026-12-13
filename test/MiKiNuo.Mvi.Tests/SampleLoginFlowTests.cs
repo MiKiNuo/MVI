@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using MiKiNuo.Mvi.Abstractions.MVI.Mediator;
 using MiKiNuo.Mvi.Runtime.MVI.Mediator;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
@@ -30,7 +31,7 @@ public sealed class SampleLoginFlowTests
         ProbeAuthApi api = new() { Result = AuthResult.Failure("invalid") };
         await using var store = new MviStore<LoginState, LoginIntent>(LoginState.Initial, new LoginHandler(api, new ProbeMediator()), new LoginReducer());
         using LoginViewModel model = new(store) { UserName = "alice", Password = "bad" };
-        await model.SubmitCommand.ExecuteAsync(null);
+        await Assert.That(await model.SubmitCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.Completed);
         await Assert.That(model.State.ErrorMessage).IsEqualTo("invalid");
         await Assert.That(model.State.IsBusy).IsFalse();
     }

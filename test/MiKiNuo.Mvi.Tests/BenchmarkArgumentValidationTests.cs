@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Runtime.MVI.Middleware;
 using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
 using MiKiNuo.Mvi.Abstractions.MVI.State;
 using MiKiNuo.Mvi.Benchmarks.Scenarios.Mvi.LoginReplica;
@@ -84,7 +85,7 @@ public sealed class BenchmarkArgumentValidationTests
         throw new InvalidOperationException("预期拒绝空参数：" + parameterName);
     }
 
-    private sealed class UnusedContext<TState> : IIntentContext<TState> where TState : IMviState
+    private sealed class UnusedContext<TState> : IIntentContext<TState>, IMviMiddlewareContext<TState> where TState : IMviState
     {
         /// <inheritdoc/>
         public TState State => throw new InvalidOperationException("参数检查不应读取状态。");

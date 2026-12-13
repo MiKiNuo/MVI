@@ -161,13 +161,13 @@ Handler 声明并发策略，框架负责调度。默认允许并发（`Parallel
 
 所有并发策略都在提交时捕获输入。命令被接纳后才清空声明需要清理的草稿，不覆盖提交后的新输入。未接纳时保留草稿，接纳后业务失败不自动恢复密码。排队的 Intent 使用提交时的输入，Handler 执行时仍须依据当前业务状态判断操作是否允许。程序调用必须能区分未接纳与执行完成，见 [ADR 0016](docs/adr/0016-command-admission.md)。
 
-目标接口 `IMviAsyncCommand.ExecuteAsync` 和 `Store.DispatchAsync` 将统一返回 `ValueTask<MviExecutionResult>`。`Completed` 表示处理流程正常完成，不保证业务成功。`CannotExecute` 表示命令条件不满足，`Dropped` 表示并发策略拒绝本次操作，`ShortCircuited` 表示中间件主动结束流程，Handler 未执行。取消和异常不转成枚举值。当前两个接口仍返回 `ValueTask`，迁移要求见 [ADR 0017](docs/adr/0017-execution-result.md)。
+`IMviAsyncCommand.ExecuteAsync` 和 `Store.DispatchAsync` 统一返回 `ValueTask<MviExecutionResult>`。`Completed` 表示处理流程正常完成，不保证业务成功。`CannotExecute` 表示命令条件不满足，`Dropped` 表示并发策略拒绝本次操作，`ShortCircuited` 表示中间件主动结束流程，Handler 未执行。取消和异常不转成枚举值。详见 [ADR 0017](docs/adr/0017-execution-result.md)。
 
 ### Middleware 开发约束
 
 Middleware 负责日志、耗时统计、通用权限检查和通用参数校验。登录校验、处方规则等具体业务交给 Handler 或其调用的领域服务，并发策略由框架执行。
 
-当前 V2 已支持 Middleware 不调用 `nextStep()` 而提前返回，但仍向其提供可提交 Mutation 的 `IIntentContext<TState>`。目标设计改用只读的 `IMviMiddlewareContext<TState>`。框架自动识别正常短路并返回 `ShortCircuited`，不要求中间件手写执行结果。只读接口和短路结果尚未实现，见 [ADR 0018](docs/adr/0018-middleware-boundaries.md)。
+Middleware 通过只读的 `IMviMiddlewareContext<TState>` 读取当前状态，不能提交 Mutation。框架自动识别正常短路并返回 `ShortCircuited`，不要求中间件手写执行结果。详见 [ADR 0018](docs/adr/0018-middleware-boundaries.md)。
 
 异常处理的目标规则是：Middleware 可以观察下游异常，不能把失败改成正常完成或短路。非关键日志、统计故障可在中间件内部捕获并报告，未处理的自身异常正常传播。如果登录服务和后续日志记录都失败，调用方收到原始登录异常，框架另行报告日志异常。当前 V2 仍允许中间件消化下游异常，迁移要求见 [ADR 0019](docs/adr/0019-middleware-exceptions.md)。
 

@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -21,8 +22,8 @@ public sealed class AvaloniaBindingTests
         {
             TextBox box = new(); Window window = new() { Content = box }; window.Show();
             int first = 0, second = 0;
-            using MviAsyncCommand a = new(static () => true, (_, _) => { first++; return ValueTask.CompletedTask; });
-            using MviAsyncCommand b = new(static () => true, (_, _) => { second++; return ValueTask.CompletedTask; });
+            using MviAsyncCommand a = new(static () => true, (_, _) => { first++; return ValueTask.FromResult(MviExecutionResult.Completed); });
+            using MviAsyncCommand b = new(static () => true, (_, _) => { second++; return ValueTask.FromResult(MviExecutionResult.Completed); });
             try
             {
                 MviEvents.SetEnterCommand(box, a); Enter(box);

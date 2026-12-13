@@ -23,7 +23,7 @@ public interface IMviIntentDispatcher
     /// <param name="intent">意图。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>表示异步派发过程的任务。</returns>
-    public ValueTask DispatchAsync(IMviIntent intent, CancellationToken cancellationToken = default);
+    public ValueTask<MviExecutionResult> DispatchAsync(IMviIntent intent, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

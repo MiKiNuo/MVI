@@ -84,7 +84,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     /// <returns>本次操作的完成任务。</returns>
     /// <exception cref="MviCapacityExceededException">在途 Handler 已达上限。</exception>
     /// <exception cref="ObjectDisposedException">Store 已停止准入。</exception>
-    public ValueTask DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
+    public ValueTask<MviExecutionResult> DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(intent);
         cancellationToken.ThrowIfCancellationRequested();
@@ -96,7 +96,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         }
         return ExecuteAsync(intent, cancellationToken);
     }
-    private async ValueTask ExecuteAsync(TIntent intent, CancellationToken caller)
+    private async ValueTask<MviExecutionResult> ExecuteAsync(TIntent intent, CancellationToken caller)
     {
         Context? context = null;
         try
@@ -106,7 +106,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             CancellationToken token = linked?.Token ?? _lifetime.Token;
             token.ThrowIfCancellationRequested();
             context = new(this);
-            await _pipeline.InvokeAsync(intent, context, token).ConfigureAwait(false);
+            return await _pipeline.InvokeAsync(intent, context, token).ConfigureAwait(false);
         }
         finally
         {

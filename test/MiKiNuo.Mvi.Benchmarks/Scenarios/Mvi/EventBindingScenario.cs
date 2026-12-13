@@ -127,7 +127,7 @@ public sealed class EventBindingScenario : IDisposable
         /// <param name="intent">意图。</param>
         /// <param name="cancellationToken">取消标记。</param>
         /// <returns>表示异步派发过程的任务。</returns>
-        public async ValueTask DispatchAsync(
+        public async ValueTask<MviExecutionResult> DispatchAsync(
             IMviIntent intent,
             CancellationToken cancellationToken = default)
         {
@@ -141,7 +141,7 @@ public sealed class EventBindingScenario : IDisposable
 
             try
             {
-                await _store.DispatchAsync(minimalIntent, cancellationToken).ConfigureAwait(false);
+                return await _store.DispatchAsync(minimalIntent, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

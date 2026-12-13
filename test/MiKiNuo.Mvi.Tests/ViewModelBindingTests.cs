@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using System.Collections.Concurrent;
 using MiKiNuo.Mvi.Abstractions.MVI.Binding;
 using MiKiNuo.Mvi.Binding.Command;
@@ -182,7 +183,7 @@ internal sealed class InitializationStore(IMviStore<CounterState, CounterIntent>
     /// <inheritdoc/>
     public R3.Observable<Exception> Errors => store.Errors;
     /// <inheritdoc/>
-    public ValueTask DispatchAsync(CounterIntent intent, CancellationToken cancellationToken = default)
+    public ValueTask<MviExecutionResult> DispatchAsync(CounterIntent intent, CancellationToken cancellationToken = default)
         => store.DispatchAsync(intent, cancellationToken);
     /// <inheritdoc/>
     public bool TryPost(CounterIntent intent) => store.TryPost(intent);

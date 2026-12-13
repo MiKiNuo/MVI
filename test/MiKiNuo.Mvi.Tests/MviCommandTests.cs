@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using System.Collections.Concurrent;
 using MiKiNuo.Mvi.Abstractions.MVI.Binding;
 using MiKiNuo.Mvi.Binding.Command;
@@ -13,6 +14,13 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>命令准入、错误观察和取消的实际行为。</summary>
 public sealed class MviCommandTests
 {
+    /// <summary>命令条件不满足时不调用派发委托。</summary>
+    [Test] public async Task DisabledCommandDoesNotDispatchAsync()
+    {
+        using MviAsyncCommand command = new(static () => false, (_, _) => throw new InvalidOperationException());
+        await Assert.That(await command.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.CannotExecute);
+    }
+
     /// <summary>错误仍排队到 UI，逐个隔离观察者且不保存参数。</summary>
     [Test] public async Task FailureObserversAreIsolatedOnUiAsync()
     {
@@ -36,7 +44,7 @@ public sealed class MviCommandTests
     {
         QueueUiDispatcher ui = new();
         OperationCanceledException expected = new();
-        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.FromException(expected), ui);
+        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.FromException<MviExecutionResult>(expected), ui);
         int reports = 0;
         command.UnhandledException += (_, _) => reports++;
         command.Execute("password");
@@ -50,7 +58,7 @@ public sealed class MviCommandTests
     [Test] public async Task NotificationsCoalesceAndAllowReentryAsync()
     {
         NotificationUiDispatcher ui = new();
-        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.CompletedTask, ui);
+        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.FromResult(MviExecutionResult.Completed), ui);
         int notifications = 0;
         command.CanExecuteChanged += (_, _) =>
         {
@@ -76,7 +84,7 @@ public sealed class MviCommandTests
     [Test] public async Task NotificationPostFailureCanRecoverAsync()
     {
         NotificationUiDispatcher ui = new() { FailNext = true };
-        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.CompletedTask, ui);
+        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.FromResult(MviExecutionResult.Completed), ui);
         int notifications = 0;
         command.CanExecuteChanged += (_, _) => notifications++;
         await TestCheck.ThrowsAsync<InvalidOperationException>(() => { command.NotifyCanExecuteChanged(); return Task.CompletedTask; });
@@ -94,7 +102,7 @@ public sealed class MviCommandTests
     public async Task ExecutionPreservesBusinessOutcomeWhenNotificationsAreRejectedAsync(string outcome)
     {
         NotificationUiDispatcher ui = new() { FailNext = true };
-        TaskCompletionSource business = TestCheck.Signal();
+        TaskCompletionSource<MviExecutionResult> business = new(TaskCreationOptions.RunContinuationsAsynchronously);
         InvalidOperationException failure = new("business");
         using CancellationTokenSource cancellation = new();
         List<Exception> reported = [];
@@ -106,7 +114,7 @@ public sealed class MviCommandTests
             using MviAsyncCommand command = new(static () => true, (_, _) =>
             {
                 calls++;
-                return new ValueTask(business.Task);
+                return new ValueTask<MviExecutionResult>(business.Task);
             }, ui);
             Task execution = command.ExecuteAsync(null).AsTask();
             await Assert.That(calls).IsEqualTo(1);
@@ -127,7 +135,7 @@ public sealed class MviCommandTests
                     await Assert.That(canceled.CancellationToken).IsEqualTo(cancellation.Token);
                     break;
                 default:
-                    business.SetResult();
+                    business.SetResult(MviExecutionResult.Completed);
                     await execution;
                     break;
             }
@@ -146,7 +154,7 @@ public sealed class MviCommandTests
     public async Task PlatformExecutionReportsOriginalAndUiFailureWhenErrorPostIsRejectedAsync(bool asynchronous)
     {
         NotificationUiDispatcher ui = new() { RejectAll = true };
-        TaskCompletionSource business = TestCheck.Signal();
+        TaskCompletionSource<MviExecutionResult> business = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<AggregateException> reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
         InvalidOperationException failure = new("business");
         Action<Exception> previous = ObservableSystem.GetUnhandledExceptionHandler();
@@ -158,7 +166,7 @@ public sealed class MviCommandTests
         try
         {
             using MviAsyncCommand command = new(static () => true,
-                (_, _) => asynchronous ? new ValueTask(business.Task) : throw failure, ui);
+                (_, _) => asynchronous ? new ValueTask<MviExecutionResult>(business.Task) : throw failure, ui);
             int events = 0;
             command.UnhandledException += (_, _) => events++;
             command.Execute("secret");
@@ -224,7 +232,7 @@ public sealed class MviCommandTests
     [Test] public async Task RunningCommandRejectsDuplicateExecutionAsync()
     {
         TaskCompletionSource release = TestCheck.Signal(); int calls = 0;
-        using MviAsyncCommand command = new(static () => true, async (_, _) => { calls++; await release.Task; });
+        using MviAsyncCommand command = new(static () => true, async (_, _) => { calls++; await release.Task; return MviExecutionResult.Completed; });
         Task first = command.ExecuteAsync(null).AsTask();
         try
         {
@@ -245,8 +253,9 @@ public sealed class MviCommandTests
     [Test] public async Task DisposedCommandCannotExecuteAsync()
     {
         int calls = 0;
-        MviAsyncCommand command = new(static () => true, (_, _) => { calls++; return ValueTask.CompletedTask; });
-        command.Dispose(); command.Execute(null); await command.ExecuteAsync(null);
+        MviAsyncCommand command = new(static () => true, (_, _) => { calls++; return ValueTask.FromResult(MviExecutionResult.Completed); });
+        command.Dispose(); command.Execute(null);
+        await TestCheck.ThrowsAsync<ObjectDisposedException>(() => command.ExecuteAsync(null).AsTask());
         await Assert.That(calls).IsEqualTo(0);
     }
 }

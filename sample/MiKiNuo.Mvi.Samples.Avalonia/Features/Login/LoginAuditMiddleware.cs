@@ -6,7 +6,7 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
 public sealed class LoginAuditMiddleware : IMviMiddleware<LoginState, LoginIntent>
 {
     /// <inheritdoc/>
-    public async ValueTask InvokeAsync(LoginIntent intent, IIntentContext<LoginState> context, MviNext nextStep, CancellationToken cancellationToken)
+    public async ValueTask InvokeAsync(LoginIntent intent, IMviMiddlewareContext<LoginState> context, MviNext nextStep, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ArgumentNullException.ThrowIfNull(context);

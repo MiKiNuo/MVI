@@ -2,7 +2,6 @@ using System.Threading.Tasks.Sources;
 using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
 using MiKiNuo.Mvi.Abstractions.MVI.State;
-using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Reducer;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
 using MiKiNuo.Mvi.Runtime.MVI.Middleware;
@@ -33,8 +32,20 @@ public sealed class MiddlewarePipelineTests
     /// <summary>可完全拒绝输入，不触发状态转换。</summary>
     [Test] public async Task MiddlewareCanRejectBeforeHandlerAsync()
     {
-        await using var store = TestCheck.Store(middlewares: [new Reject()]);
-        await store.DispatchAsync(new CounterIntent.Increment());
+        await using var store = TestCheck.Store(middlewares: [new Middleware(next => next()), new Reject()]);
+        await Assert.That(await store.DispatchAsync(new CounterIntent.Increment())).IsEqualTo(MviExecutionResult.ShortCircuited);
+        await Assert.That(store.CurrentState.Count).IsEqualTo(0);
+    }
+    /// <summary>中间件结束前已取消，不能把取消报告为正常短路。</summary>
+    [Test] public async Task CancellationBeforeShortCircuitPropagatesAsync()
+    {
+        using CancellationTokenSource caller = new();
+        await using var store = TestCheck.Store(middlewares: [new Middleware(_ =>
+        {
+            caller.Cancel();
+            return ValueTask.CompletedTask;
+        })]);
+        await TestCheck.ThrowsAsync<OperationCanceledException>(() => store.DispatchAsync(new CounterIntent.Increment(), caller.Token).AsTask());
         await Assert.That(store.CurrentState.Count).IsEqualTo(0);
     }
     /// <summary>保存的续步在派发完成后不能启动 Handler。</summary>
@@ -248,13 +259,17 @@ public sealed class MiddlewarePipelineTests
     {
         List<string> calls = [];
         IMviMiddleware<CounterState, CounterIntent> middleware = new Probe("A", calls);
-        await using var store = TestCheck.Store(new((context, token) => middleware.InvokeAsync(
+        await middleware.InvokeAsync(
             intent: new CounterIntent.Run(),
-            context: context,
+            context: new ReadOnlyContext(),
             nextStep: () => { calls.Add("terminal"); return ValueTask.CompletedTask; },
-            cancellationToken: token)));
-        await store.DispatchAsync(new CounterIntent.Run());
+            cancellationToken: default);
         await Assert.That(string.Join(",", calls)).IsEqualTo("A+,terminal,A-");
+    }
+    private sealed class ReadOnlyContext : IMviMiddlewareContext<CounterState>
+    {
+        /// <inheritdoc/>
+        public CounterState State => throw new InvalidOperationException();
     }
     private sealed class Probe : IMviMiddleware<CounterState, CounterIntent>
     {
@@ -273,7 +288,7 @@ public sealed class MiddlewarePipelineTests
         /// <summary>记录管线顺序。</summary>
         public async ValueTask InvokeAsync(
             CounterIntent intent,
-            IIntentContext<CounterState> context,
+            IMviMiddlewareContext<CounterState> context,
             MviNext nextStep,
             CancellationToken cancellationToken)
         {
@@ -285,12 +300,12 @@ public sealed class MiddlewarePipelineTests
     private sealed class Twice : IMviMiddleware<CounterState, CounterIntent>
     {
         /// <summary>模拟错误的重复调用。</summary>
-        public async ValueTask InvokeAsync(CounterIntent intent, IIntentContext<CounterState> context, MviNext nextStep, CancellationToken cancellationToken) { await nextStep(); await nextStep(); }
+        public async ValueTask InvokeAsync(CounterIntent intent, IMviMiddlewareContext<CounterState> context, MviNext nextStep, CancellationToken cancellationToken) { await nextStep(); await nextStep(); }
     }
     private sealed class Reject : IMviMiddleware<CounterState, CounterIntent>
     {
         /// <summary>明确拒绝。</summary>
-        public ValueTask InvokeAsync(CounterIntent intent, IIntentContext<CounterState> context, MviNext nextStep, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+        public ValueTask InvokeAsync(CounterIntent intent, IMviMiddlewareContext<CounterState> context, MviNext nextStep, CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
     private static ValueTask DropNext(MviNext next)
     {
@@ -305,7 +320,7 @@ public sealed class MiddlewarePipelineTests
         internal Middleware(Func<MviNext, ValueTask> invoke) => _invoke = invoke;
 
         /// <summary>执行测试指定的续步行为。</summary>
-        public ValueTask InvokeAsync(CounterIntent intent, IIntentContext<CounterState> context, MviNext nextStep, CancellationToken cancellationToken)
+        public ValueTask InvokeAsync(CounterIntent intent, IMviMiddlewareContext<CounterState> context, MviNext nextStep, CancellationToken cancellationToken)
             => _invoke(nextStep);
     }
 

@@ -27,7 +27,7 @@ public abstract class MviIntentHandler<TState, TIntent>
     /// <param name="intent">本地意图。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>本地业务处理任务。</returns>
-    protected ValueTask DispatchIntentAsync(TIntent intent, CancellationToken cancellationToken = default)
+    protected ValueTask<MviExecutionResult> DispatchIntentAsync(TIntent intent, CancellationToken cancellationToken = default)
         => (_sink ?? throw new InvalidOperationException("Handler 尚未绑定 Store。")).DispatchAsync(intent, cancellationToken);
     /// <summary>供同步通知入口进行有界接纳。</summary>
     /// <param name="intent">本地意图。</param>

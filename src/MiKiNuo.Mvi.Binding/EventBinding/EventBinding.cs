@@ -64,7 +64,7 @@ public sealed class EventBinding<TEvent> : IEventBinding
         return _source.Subscribe(e => ObserveDispatch(dispatcher.DispatchAsync(_mapper(e))));
     }
 
-    private static void ObserveDispatch(ValueTask dispatch)
+    private static void ObserveDispatch(ValueTask<MviExecutionResult> dispatch)
     {
         if (!dispatch.IsCompletedSuccessfully)
         {
@@ -72,7 +72,7 @@ public sealed class EventBinding<TEvent> : IEventBinding
         }
     }
 
-    private static async Task IgnoreReportedFailureAsync(ValueTask dispatch)
+    private static async Task IgnoreReportedFailureAsync(ValueTask<MviExecutionResult> dispatch)
     {
         try
         {
@@ -109,7 +109,7 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
     /// <param name="intent">意图。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>表示异步派发过程的任务。</returns>
-    ValueTask IMviIntentDispatcher.DispatchAsync(
+    ValueTask<MviExecutionResult> IMviIntentDispatcher.DispatchAsync(
         IMviIntent intent,
         CancellationToken cancellationToken)
     {
@@ -128,7 +128,7 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
     /// <param name="intent">意图。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>表示异步派发过程的任务。</returns>
-    protected abstract ValueTask DispatchCoreAsync(
+    protected abstract ValueTask<MviExecutionResult> DispatchCoreAsync(
         IMviIntent intent,
         CancellationToken cancellationToken);
 
@@ -138,7 +138,7 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
     /// <param name="intent">意图。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>表示异步派发过程的任务。</returns>
-    protected async ValueTask DispatchIntentAsync(
+    protected async ValueTask<MviExecutionResult> DispatchIntentAsync(
         IMviIntent intent,
         CancellationToken cancellationToken = default)
     {
@@ -147,7 +147,7 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
 
         try
         {
-            await DispatchCoreAsync(intent, cancellationToken).ConfigureAwait(false);
+            return await DispatchCoreAsync(intent, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -170,14 +170,14 @@ public abstract class MviComponent : IDisposable, IMviIntentDispatcher
     /// <param name="intent">意图。</param>
     protected void QueueDispatch(IMviIntent intent)
     {
-        ValueTask dispatch = DispatchIntentAsync(intent);
+        ValueTask<MviExecutionResult> dispatch = DispatchIntentAsync(intent);
         if (!dispatch.IsCompletedSuccessfully)
         {
             _ = IgnoreReportedFailureAsync(dispatch);
         }
     }
 
-    private static async Task IgnoreReportedFailureAsync(ValueTask dispatch)
+    private static async Task IgnoreReportedFailureAsync(ValueTask<MviExecutionResult> dispatch)
     {
         try
         {

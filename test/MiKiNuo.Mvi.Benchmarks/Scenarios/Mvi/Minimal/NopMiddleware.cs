@@ -1,4 +1,3 @@
-using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Middleware;
 namespace MiKiNuo.Mvi.Benchmarks.Scenarios.Mvi.Minimal;
 /// <summary>用于测量中间件链固定开销。</summary>
@@ -12,7 +11,7 @@ public sealed class NopMiddleware : IMviMiddleware<MinimalState, MinimalIntent>
     /// <param name="nextStep">下一层处理委托。</param>
     /// <param name="cancellationToken">调用方取消标记。</param>
     /// <returns>下一层的处理任务。</returns>
-    public ValueTask InvokeAsync(MinimalIntent intent, IIntentContext<MinimalState> context, MviNext nextStep, CancellationToken cancellationToken)
+    public ValueTask InvokeAsync(MinimalIntent intent, IMviMiddlewareContext<MinimalState> context, MviNext nextStep, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ArgumentNullException.ThrowIfNull(context);

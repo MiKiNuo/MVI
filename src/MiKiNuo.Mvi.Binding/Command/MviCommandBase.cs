@@ -41,6 +41,8 @@ public abstract class MviCommandBase : ICommand, IDisposable
     /// <summary>执行平台命令入口。</summary>
     /// <param name="parameter">命令参数。</param>
     public abstract void Execute(object? parameter);
+
+    private protected void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
     /// <summary>请求平台重新检查命令条件；投递后的回调会再次检查生命周期。</summary>
     public void NotifyCanExecuteChanged()
     {

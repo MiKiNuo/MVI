@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using BenchmarkDotNet.Attributes;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
 namespace MiKiNuo.Mvi.Benchmarks.Scenarios.Mvi.LoginReplica;
@@ -11,9 +12,9 @@ public class LoginReplicaDispatchBenchmarks : IAsyncDisposable
     [GlobalSetup] public void Setup()
     { _store = new(BenchLoginState.Initial, new BenchLoginHandler(), new BenchLoginReducer()); _viewModel = new(_store); }
     /// <summary>直接派发输入快照。</summary>
-    [Benchmark(Baseline = true)] public ValueTask DirectAsync() => _store.DispatchAsync(new("user", "benchmark"));
+    [Benchmark(Baseline = true)] public ValueTask<MviExecutionResult> DirectAsync() => _store.DispatchAsync(new("user", "benchmark"));
     /// <summary>测量属性输入、命令快照、Handler 和投影。</summary>
-    [Benchmark] public ValueTask CommandAsync()
+    [Benchmark] public ValueTask<MviExecutionResult> CommandAsync()
     { _viewModel.UserName = "user"; _viewModel.Password = "benchmark"; return _viewModel.SubmitCommand.ExecuteAsync(null); }
     /// <summary>等待所有资源真正退出。</summary>
     [GlobalCleanup] public Task CleanupAsync() => DisposeAsync().AsTask();

@@ -1,3 +1,4 @@
+using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 namespace MiKiNuo.Mvi.Binding.Command;
 
 /// <summary>
@@ -17,5 +18,5 @@ public interface IMviAsyncCommand : IMviCommand
     /// <param name="parameter">命令参数。</param>
     /// <param name="cancellationToken">取消标记。</param>
     /// <returns>表示异步执行过程的任务。</returns>
-    public ValueTask ExecuteAsync(object? parameter, CancellationToken cancellationToken = default);
+    public ValueTask<MviExecutionResult> ExecuteAsync(object? parameter, CancellationToken cancellationToken = default);
 }
