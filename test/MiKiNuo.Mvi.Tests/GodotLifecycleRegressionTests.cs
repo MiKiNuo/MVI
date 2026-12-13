@@ -30,6 +30,8 @@ public sealed class GodotLifecycleRegressionTests
             using var current = new CounterViewModel(second);
             var view = new EffectView();
             view.Bind(original, new UnusedResolver());
+            first.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
+            Require(view.Results.Count == 0, "首次入树前不交付");
             view.Attach();
             first.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
             view.Bind(current, new UnusedResolver());
@@ -37,9 +39,9 @@ public sealed class GodotLifecycleRegressionTests
             view.Detach();
             second.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
             view.Attach();
-            Require(current.State.Count == 1 && view.Results.SequenceEqual(new[] { 1 }), "重挂只恢复状态");
+            Require(current.State.Count == 1 && view.Results.SequenceEqual(new[] { 2 }), "重挂只恢复状态");
             second.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
-            Require(view.Results.SequenceEqual(new[] { 1, 2 }), "每次结果只交付一次");
+            Require(view.Results.SequenceEqual(new[] { 2, 2 }), "每次结果只交付一次");
             """);
     }
     /// <summary>离树期间换绑不响应输入，重挂后按钮与回车各提交一次。</summary>
@@ -82,6 +84,7 @@ public sealed class GodotLifecycleRegressionTests
             var button = new Godot.Button();
             var command = new ProbeCommand();
             var view = new ButtonView { Button = button };
+            view.Attach();
             Exception? observed = null;
             try { view.Bind(command, new UnusedResolver()); }
             catch (Exception exception) { observed = exception; }

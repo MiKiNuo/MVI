@@ -138,11 +138,14 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
         ArgumentNullException.ThrowIfNull(admitted);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (Store is MviStore<TState, TIntent> store) return store.DispatchCore(intent, token, false, admitted);
-        var pending = Store.DispatchAsync(intent, token);
-        if (!pending.IsCompleted) { admitted(); return pending; }
-        var result = pending.GetAwaiter().GetResult();
-        if (result is MviExecutionResult.Completed or MviExecutionResult.ShortCircuited) admitted();
-        return new(result);
+        return AwaitAdmissionAsync(Store.DispatchAsync(intent, token), admitted);
+    }
+    private async ValueTask<MviExecutionResult> AwaitAdmissionAsync(ValueTask<MviExecutionResult> pending, Action admitted)
+    {
+        var result = await pending.ConfigureAwait(true);
+        if (result is MviExecutionResult.Completed or MviExecutionResult.ShortCircuited)
+            if (Volatile.Read(ref _disposed) == 0) admitted();
+        return result;
     }
     private void QueueProjection(TState state) => UiDispatcher.Post(() =>
     {
@@ -156,9 +159,9 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
         }
         finally
         {
-            _applying = false;
             string?[] pending = _notifications.ToArray(); _notifications.Clear();
             foreach (string? name in pending) RaisePropertyChanged(name);
+            _applying = false;
             foreach (MviCommandBase command in _commands) command.NotifyCanExecuteChanged();
         }
     });
@@ -185,7 +188,11 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
         return true;
     }
     private void RaisePropertyChanged(string? name)
-    { if (Volatile.Read(ref _disposed) == 0) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name)); }
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        try { PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name)); }
+        catch (Exception error) { Target.Report(error, "Binding"); }
+    }
     /// <summary>可写状态投影请求修改：派发意图后把控件恢复为已提交值，不重复派发。</summary>
     /// <param name="intent">请求修改的意图。</param>
     /// <param name="propertyName">需要恢复显示的投影属性名称。</param>

@@ -16,7 +16,7 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
 {
     private MviDisposableBag? _bindingBag;
     private IMviResolver? _resolver;
-    private bool _detached;
+    private bool _detached = true;
 
     /// <summary>
     /// 获取当前绑定的 ViewModel。

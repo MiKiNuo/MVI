@@ -164,6 +164,7 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
         var tracked = new HashSet<string>(commands.SelectMany(command => command.Clear), StringComparer.Ordinal);
         foreach (Bound p in binds)
         {
+            if (p.Change is not null) b.Append("    private (object Token, ").Append(S(p.Property.Type)).Append(" Value)? __pending_").Append(p.Property.Name).AppendLine(";");
             if (tracked.Contains(p.Property.Name)) b.Append("    private long __version_").Append(p.Property.Name).AppendLine(";");
             string initial = p.Property.Type.SpecialType == SpecialType.System_String ? "string.Empty" : "default!";
             b.Append("    private ").Append(S(p.Property.Type)).Append(" __mvi_").Append(p.Property.Name).Append(" = ").Append(initial).AppendLine(";");
@@ -181,7 +182,10 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
                 else
                 {
                     // 可写投影只请求修改；派发结束后按已提交状态恢复显示，恢复路径不再派发。
-                    b.Append(" set { if (!IsApplyingState && !global::System.Collections.Generic.EqualityComparer<").Append(S(p.Property.Type)).Append(">.Default.Equals(__mvi_").Append(p.Property.Name).Append(", value)) ProposeStateChange(new ").Append(S(p.Change)).Append("(value), ").Append(Literal(p.Property.Name)).Append(", state => SetProperty(ref __mvi_").Append(p.Property.Name).Append(", state.@").Append(p.Source).Append(", ").Append(Literal(p.Property.Name)).Append(")); }");
+                    string pending = "__pending_" + p.Property.Name;
+                    b.Append(" set { if (IsApplyingState || global::System.Collections.Generic.EqualityComparer<").Append(S(p.Property.Type)).Append(">.Default.Equals(").Append(pending).Append(" is { } edit ? edit.Value : __mvi_").Append(p.Property.Name).Append(", value)) return; ");
+                    b.Append("var intent = new ").Append(S(p.Change)).Append("(value); var token = new object(); ").Append(pending).Append(" = (token, value); ");
+                    b.Append("ProposeStateChange(intent, ").Append(Literal(p.Property.Name)).Append(", state => { if (").Append(pending).Append("?.Token == token) ").Append(pending).Append(" = null; SetProperty(ref __mvi_").Append(p.Property.Name).Append(", state.@").Append(p.Source).Append(", ").Append(Literal(p.Property.Name)).Append("); }); }");
                 }
             }
             b.AppendLine(" }");

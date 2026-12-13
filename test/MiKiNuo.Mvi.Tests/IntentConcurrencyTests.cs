@@ -6,6 +6,7 @@ using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
 using TUnit.Assertions;
 using TUnit.Core;
+using R3;
 
 namespace MiKiNuo.Mvi.Tests;
 
@@ -79,6 +80,19 @@ internal sealed partial class OperationModel : MviViewModelBase<CounterState, Op
 /// <summary>由真实生成的 Handler 驱动 Store 调度。</summary>
 public sealed class IntentConcurrencyTests
 {
+    /// <summary>清理输入时观察者失败不能吞掉已接纳业务。</summary>
+    [Test] public async Task ClearFailureIsBindingOnlyAsync()
+    {
+        using var errors = new MviErrorStream();
+        string? source = null;
+        using var subscription = errors.Errors.Subscribe(error => source = error.Source);
+        await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer(), errorStream: errors);
+        using OperationModel model = new(store) { Amount = "5" };
+        model.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(model.Amount)) throw new InvalidOperationException(); };
+        await model.AddCommand.ExecuteAsync(null);
+        await Assert.That(store.CurrentState.Label).IsEqualTo("5");
+        await Assert.That(source).IsEqualTo("Binding");
+    }
     /// <summary>通知在返回时就占用并发组，不能事后丢单。</summary>
     [Test] public async Task PostsReservePolicyBeforeReturningAsync()
     {
