@@ -66,7 +66,7 @@ internal static class Program
         model.Amount = 7;
         await model.AddCommand.ExecuteAsync(null);
         // DI、组合、Handler、Reducer、ViewModel 生成器必须在包消费模式下协同。
-        PackageProbe.Composition.GeneratedMviContainer container = new();
+        using PackageProbe.Composition.GeneratedMviContainer container = new();
         await using ProbeComposition composition = await container.CreateProbeCompositionAsync();
         composition.Counter.ViewModel.Amount = 3;
         await composition.Counter.ViewModel.AddCommand.ExecuteAsync(null);

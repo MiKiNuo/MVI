@@ -12,6 +12,25 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>中间件围绕真实 Handler 执行且禁止重复 nextStep。</summary>
 public sealed class MiddlewarePipelineTests
 {
+    /// <summary>审计清理失败不会覆盖业务异常。</summary>
+    [Test] public async Task CleanupFailureIsSecondaryAsync()
+    {
+        using var stream = new MviErrorStream();
+        List<MviError> reports = [];
+        using var subscription = stream.Errors.Subscribe(reports.Add);
+        var failure = new FormatException("handler");
+        var cleanup = new InvalidOperationException("audit");
+        await using var store = TestCheck.Store(new((_, _) => throw failure), [new Middleware(async next =>
+        {
+            try { await next(); }
+            finally { throw cleanup; }
+        })], errorStream: stream);
+        var actual = await TestCheck.ThrowsAsync<FormatException>(() => store.DispatchAsync(new CounterIntent.Run()).AsTask());
+        await Assert.That(actual).IsSameReferenceAs(failure);
+        await Assert.That(reports.Count).IsEqualTo(2);
+        await Assert.That(reports.Single(error => !error.IsSecondary).Exception).IsSameReferenceAs(failure);
+        await Assert.That(reports.Single(error => error.IsSecondary).Exception).IsSameReferenceAs(cleanup);
+    }
     /// <summary>验证进入与退出的顺序。</summary>
     [Test] public async Task PipelineWrapsHandlerInOrderAsync()
     {
@@ -161,12 +180,12 @@ public sealed class MiddlewarePipelineTests
         try { await Assert.That(dispatch.IsCompleted).IsFalse(); }
         finally { release.SetResult(); }
 
-        await dispatch.WaitAsync(TimeSpan.FromSeconds(5));
+        await TestCheck.ThrowsAsync<FormatException>(() => dispatch.WaitAsync(TimeSpan.FromSeconds(5)));
         var caught = await TestCheck.ThrowsAsync<FormatException>(() => converted!.WaitAsync(TimeSpan.FromSeconds(5)));
         await Assert.That(ReferenceEquals(expected, caught)).IsTrue();
     }
-    /// <summary>已被中间件处理的续步异常无需由 Store 重复报告。</summary>
-    [Test] public async Task MiddlewareCanRecoverFromNextFailureAsync()
+    /// <summary>中间件捕获后仍传播原始异常。</summary>
+    [Test] public async Task MiddlewareCannotSuppressNextFailureAsync()
     {
         TaskCompletionSource release = TestCheck.Signal();
         var expected = new FormatException("handler");
@@ -183,12 +202,12 @@ public sealed class MiddlewarePipelineTests
         Task dispatch = store.DispatchAsync(new CounterIntent.Run()).AsTask();
 
         release.SetResult();
-        await dispatch.WaitAsync(TimeSpan.FromSeconds(5));
+        await TestCheck.ThrowsAsync<FormatException>(() => dispatch.WaitAsync(TimeSpan.FromSeconds(5)));
 
         await Assert.That(ReferenceEquals(expected, caught)).IsTrue();
     }
     /// <summary>同步中间件仍可捕获调用续步时由内层同步抛出的异常。</summary>
-    [Test] public async Task MiddlewareCanRecoverFromSynchronousInnerMiddlewareFailureAsync()
+    [Test] public async Task MiddlewareCannotSuppressSynchronousInnerMiddlewareFailureAsync()
     {
         var expected = new FormatException("middleware");
         Exception? caught = null;
@@ -202,7 +221,7 @@ public sealed class MiddlewarePipelineTests
             new Middleware(_ => throw expected)
         ]);
 
-        await store.DispatchAsync(new CounterIntent.Increment());
+        await TestCheck.ThrowsAsync<FormatException>(() => store.DispatchAsync(new CounterIntent.Increment()).AsTask());
 
         await Assert.That(ReferenceEquals(expected, caught)).IsTrue();
         await Assert.That(store.CurrentState.Count).IsEqualTo(0);

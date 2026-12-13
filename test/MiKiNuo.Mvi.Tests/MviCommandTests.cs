@@ -12,8 +12,60 @@ using TUnit.Assertions;
 using TUnit.Core;
 namespace MiKiNuo.Mvi.Tests;
 /// <summary>命令准入、错误观察和取消的实际行为。</summary>
+[NotInParallel]
 public sealed class MviCommandTests
 {
+    /// <summary>观察者触发另一故障时不重入，借用者释放不结束流。</summary>
+    [Test] public async Task SharedReportsAreSerializedAsync()
+    {
+        using var stream = new MviErrorStream();
+        await using (var store = TestCheck.Store(errorStream: stream)) { }
+        using var first = new MviAsyncCommand(() => true, (_, _) => throw new FormatException("first"), errorStream: stream);
+        using var second = new MviAsyncCommand(() => true, (_, _) => throw new FormatException("second"), errorStream: stream);
+        List<string> order = [];
+        using var subscription = stream.Errors.Subscribe(report =>
+        {
+            order.Add(report.Exception.Message);
+            if (report.Exception.Message == "first") second.Execute(null);
+            order.Add("exit");
+        });
+        first.Execute(null);
+        await Assert.That(order.SequenceEqual(["first", "exit", "second", "exit"])).IsTrue();
+    }
+
+    /// <summary>仅无人等待的投递失败进入全局兜底。</summary>
+    [Test] public async Task OnlyPostedFailureFallsBackAsync()
+    {
+        var failure = new FormatException();
+        var reported = TestCheck.Signal();
+        Action<Exception> previous = ObservableSystem.GetUnhandledExceptionHandler();
+        ObservableSystem.RegisterUnhandledExceptionHandler(error => { if (ReferenceEquals(error, failure)) reported.TrySetResult(); });
+        try
+        {
+            await using var store = TestCheck.Store(new((_, _) => throw failure));
+            await TestCheck.ThrowsAsync<FormatException>(() => store.DispatchAsync(new CounterIntent.Run()).AsTask());
+            await Assert.That(reported.Task.IsCompleted).IsFalse();
+            await Assert.That(store.TryPost(new CounterIntent.Run())).IsTrue();
+            await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { ObservableSystem.RegisterUnhandledExceptionHandler(previous); }
+    }
+    /// <summary>同一调用跨层只报告一次，独立调用可复用同一异常。</summary>
+    [Test] public async Task SharedStreamReportsEachDispatchOnceAsync()
+    {
+        using var stream = new MviErrorStream();
+        List<MviError> reports = [];
+        var failure = new FormatException();
+        await using var store = TestCheck.Store(new((_, _) => throw failure), errorStream: stream);
+        using var command = new MviAsyncCommand(() => true, (_, token) => store.DispatchAsync(new CounterIntent.Run(), token), errorStream: stream);
+        command.Execute(null);
+        using var subscription = stream.Errors.Subscribe(reports.Add);
+        command.Execute(null);
+        await TestCheck.ThrowsAsync<FormatException>(() => command.ExecuteAsync(null).AsTask());
+        await Assert.That(reports.Count).IsEqualTo(2);
+        await Assert.That(reports.All(error => error.Source == "Handler" && error.IntentType == typeof(CounterIntent.Run))).IsTrue();
+    }
+
     /// <summary>命令条件不满足时不调用派发委托。</summary>
     [Test] public async Task DisabledCommandDoesNotDispatchAsync()
     {
@@ -21,20 +73,20 @@ public sealed class MviCommandTests
         await Assert.That(await command.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.CannotExecute);
     }
 
-    /// <summary>错误仍排队到 UI，逐个隔离观察者且不保存参数。</summary>
-    [Test] public async Task FailureObserversAreIsolatedOnUiAsync()
+    /// <summary>错误不排队到 UI，逐个隔离观察者且不保存参数。</summary>
+    [Test] public async Task FailureObserversAreIsolatedWithoutUiAsync()
     {
         QueueUiDispatcher ui = new();
+        using var stream = new MviErrorStream();
         InvalidOperationException expected = new("failure");
-        using MviAsyncCommand command = new(static () => true, (_, _) => throw expected, ui);
-        CommandExceptionEventArgs? reported = null;
-        command.UnhandledException += (_, _) => throw new InvalidOperationException("observer");
-        command.UnhandledException += (_, error) => reported = error;
+        using MviAsyncCommand command = new(static () => true, (_, _) => throw expected, ui, stream);
+        MviError? reported = null;
+        using var broken = stream.Errors.Subscribe(_ => throw new InvalidOperationException("observer"));
+        using var subscription = stream.Errors.Subscribe(error => reported = error);
         command.Execute("password");
-        await Assert.That(reported).IsNull();
+        await Assert.That(reported).IsNotNull();
         ui.Drain();
         await Assert.That(reported!.Exception).IsSameReferenceAs(expected);
-        await Assert.That(reported.Parameter).IsNull();
         Exception actual = await TestCheck.ThrowsAsync<InvalidOperationException>(() => command.ExecuteAsync("password").AsTask());
         await Assert.That(actual).IsSameReferenceAs(expected);
     }
@@ -43,10 +95,11 @@ public sealed class MviCommandTests
     [Test] public async Task CancellationIsNotReportedAsync()
     {
         QueueUiDispatcher ui = new();
+        using var stream = new MviErrorStream();
         OperationCanceledException expected = new();
-        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.FromException<MviExecutionResult>(expected), ui);
+        using MviAsyncCommand command = new(static () => true, (_, _) => ValueTask.FromException<MviExecutionResult>(expected), ui, stream);
         int reports = 0;
-        command.UnhandledException += (_, _) => reports++;
+        using var subscription = stream.Errors.Subscribe(_ => reports++);
         command.Execute("password");
         OperationCanceledException actual = await TestCheck.ThrowsAsync<OperationCanceledException>(() => command.ExecuteAsync(null).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
         ui.Drain();
@@ -147,35 +200,31 @@ public sealed class MviCommandTests
         finally { ObservableSystem.RegisterUnhandledExceptionHandler(previous); }
     }
 
-    /// <summary>平台入口的错误投递再次被拒时，原始异常和拒投原因进入 R3 诊断。</summary>
+    /// <summary>没有错误流时平台入口直接将业务异常交给 R3。</summary>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task PlatformExecutionReportsOriginalAndUiFailureWhenErrorPostIsRejectedAsync(bool asynchronous)
+    public async Task PlatformExecutionFallsBackToR3Async(bool asynchronous)
     {
         NotificationUiDispatcher ui = new() { RejectAll = true };
         TaskCompletionSource<MviExecutionResult> business = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<AggregateException> reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Exception> reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
         InvalidOperationException failure = new("business");
         Action<Exception> previous = ObservableSystem.GetUnhandledExceptionHandler();
         ObservableSystem.RegisterUnhandledExceptionHandler(exception =>
         {
-            if (exception is AggregateException aggregate) reported.TrySetResult(aggregate);
+            if (ReferenceEquals(exception, failure)) reported.TrySetResult(exception);
             throw new InvalidOperationException("diagnostic observer");
         });
         try
         {
             using MviAsyncCommand command = new(static () => true,
                 (_, _) => asynchronous ? new ValueTask<MviExecutionResult>(business.Task) : throw failure, ui);
-            int events = 0;
-            command.UnhandledException += (_, _) => events++;
             command.Execute("secret");
             if (asynchronous) business.SetException(failure);
-            AggregateException aggregate = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await Assert.That(aggregate.InnerExceptions[0]).IsSameReferenceAs(failure);
-            await Assert.That(aggregate.InnerExceptions[1].Message).IsEqualTo("post");
+            Exception actual = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(actual).IsSameReferenceAs(failure);
             await Assert.That(command.IsRunning).IsFalse();
-            await Assert.That(events).IsEqualTo(0);
         }
         finally { ObservableSystem.RegisterUnhandledExceptionHandler(previous); }
     }
@@ -201,30 +250,30 @@ public sealed class MviCommandTests
     /// <summary>void 入口观察同步构造异常且不保存敏感参数。</summary>
     [Test] public async Task SynchronousFailureIsReportedWithoutPayloadAsync()
     {
+        using var stream = new MviErrorStream();
         InvalidOperationException expected = new("sync");
-        using MviAsyncCommand command = new(static () => true, (_, _) => throw expected);
-        CommandExceptionEventArgs? reported = null;
-        command.UnhandledException += (_, error) => reported = error;
+        using MviAsyncCommand command = new(static () => true, (_, _) => throw expected, errorStream: stream);
+        MviError? reported = null;
+        using var subscription = stream.Errors.Subscribe(error => reported = error);
         command.Execute("secret");
         await Assert.That(reported!.Exception).IsSameReferenceAs(expected);
-        await Assert.That(reported.Parameter).IsNull();
         await Assert.That(command.IsRunning).IsFalse();
     }
     /// <summary>异步失败通过同一个通道报告。</summary>
     [Test] public async Task AsynchronousFailureIsReportedAsync()
     {
         TaskCompletionSource release = TestCheck.Signal();
-        TaskCompletionSource<CommandExceptionEventArgs> reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<MviError> reported = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stream = new MviErrorStream();
         InvalidOperationException expected = new("async");
-        using MviAsyncCommand command = new(static () => true, async (_, _) => { await release.Task; throw expected; });
-        command.UnhandledException += (_, _) => throw new InvalidOperationException("observer");
-        command.UnhandledException += (_, error) => reported.TrySetResult(error);
+        using MviAsyncCommand command = new(static () => true, async (_, _) => { await release.Task; throw expected; }, errorStream: stream);
+        using var broken = stream.Errors.Subscribe(_ => throw new InvalidOperationException("observer"));
+        using var subscription = stream.Errors.Subscribe(error => reported.TrySetResult(error));
         try
         {
             command.Execute("password"); release.TrySetResult();
-            CommandExceptionEventArgs error = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            MviError error = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await Assert.That(error.Exception).IsSameReferenceAs(expected);
-            await Assert.That(error.Parameter).IsNull();
         }
         finally { release.TrySetResult(); }
     }

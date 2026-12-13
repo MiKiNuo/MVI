@@ -1,6 +1,9 @@
 using MiKiNuo.Mvi.Abstractions.DI;
 using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Auth;
+using MiKiNuo.Mvi.Runtime.MVI.Store;
+using MiKiNuo.Mvi.Samples.Avalonia.Features.CompositionDemo;
+using R3;
 using TUnit.Assertions;
 using TUnit.Core;
 
@@ -11,13 +14,39 @@ namespace MiKiNuo.Mvi.Tests;
 /// </summary>
 public sealed class DiContainerLifetimeTests
 {
+    /// <summary>独立检索实例缺少路由时只向所属应用报告。</summary>
+    [Test] public async Task ApplicationOwnsItsErrorStreamAsync()
+    {
+        using var app = new GeneratedMviContainer();
+        using var other = new GeneratedMviContainer();
+        List<MviError> reports = [];
+        bool ended = false, otherEnded = false;
+        using var subscription = app.Errors.Subscribe(reports.Add, _ => ended = true);
+        using var isolated = other.Errors.Subscribe(reports.Add, _ => otherEnded = true);
+        using var scope = new MiKiNuo.Mvi.Runtime.MVI.Mediator.MviCompositionScope();
+        await using (var search = await app.CreateMedicineSearchInstanceAsync(scope.CreateEndpoint(Guid.NewGuid()),
+            new MedicineSearchState { Results = ["A"] }))
+        {
+            var failure = await TestCheck.ThrowsAsync<Exception>(() => search.ViewModel.ChooseCommand.ExecuteAsync("A").AsTask());
+            var report = reports.Single();
+            await Assert.That(report.Exception).IsSameReferenceAs(failure);
+            await Assert.That(report.InstanceId).IsEqualTo(search.Id);
+            await Assert.That(report.ComponentType).IsEqualTo(typeof(MedicineSearchViewModel));
+            await Assert.That(report.IntentType).IsEqualTo(typeof(MedicineSearchIntent.Choose));
+            await Assert.That(report.Source).IsEqualTo("Handler");
+        }
+        await Assert.That(ended).IsFalse();
+        app.Dispose();
+        await Assert.That(ended).IsTrue();
+        await Assert.That(otherEnded).IsFalse();
+    }
     /// <summary>
     /// 验证容器可解析 [DiService] 注册的作用域服务。
     /// </summary>
     [Test]
     public async Task Container_Should_ResolveScopedServiceAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
 
         using var scope = container.CreateScope();
         IAuthService first = scope.Resolve<IAuthService>();
@@ -33,7 +62,7 @@ public sealed class DiContainerLifetimeTests
     [Test]
     public async Task Composition_Should_AssembleAllMemberInstancesAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
 
         await using var composition = await container.CreateAppShellComponentAsync();
         var ids = composition.Children.Select(child => child.Id).Append(composition.Id);
@@ -46,7 +75,7 @@ public sealed class DiContainerLifetimeTests
     [Test]
     public async Task InstanceFactory_Should_CreateIndependentInstancesAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
         await using var first = await container.CreateAppShellComponentAsync();
         await using var second = await container.CreateAppShellComponentAsync();
 
@@ -63,7 +92,7 @@ public sealed class DiContainerLifetimeTests
     [Test]
     public async Task Container_Should_ExposeServiceDescriptorsAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
 
         await Assert.That(
             container.ServiceDescriptors.Any(

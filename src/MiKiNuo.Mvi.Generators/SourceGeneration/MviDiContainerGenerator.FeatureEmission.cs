@@ -30,7 +30,7 @@ public sealed partial class MviDiContainerGenerator
             StringBuilder builder = new();
             string containerNamespace = string.IsNullOrEmpty(assemblyName) ? "GeneratedContainer" : assemblyName;
 
-            EmitFileHeader(builder, containerNamespace, services);
+            EmitFileHeader(builder, containerNamespace, services, features.Count != 0);
             EmitFeatureFields(builder, features);
             EmitConstructor(builder, services, features);
             EmitServiceFactoryTable(builder, services);
@@ -57,6 +57,11 @@ public sealed partial class MviDiContainerGenerator
                 return;
             }
 
+            builder.AppendLine("    private readonly global::MiKiNuo.Mvi.Runtime.MVI.Store.MviErrorStream _errors = new();");
+            builder.AppendLine("    /// <summary>当前应用的只读错误流。</summary>");
+            builder.AppendLine("    public global::R3.Observable<global::MiKiNuo.Mvi.Runtime.MVI.Store.MviError> Errors => _errors.Errors;");
+            builder.AppendLine("    /// <summary>在释放全部组件后结束应用错误流。</summary>");
+            builder.AppendLine("    public void Dispose() => _errors.Dispose();");
             builder.AppendLine("    private readonly " + UiDispatcherTypeName + " _uiDispatcher;");
             builder.AppendLine();
         }

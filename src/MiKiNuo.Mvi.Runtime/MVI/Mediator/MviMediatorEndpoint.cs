@@ -10,6 +10,8 @@ public sealed class MviMediatorEndpoint : IMviMediator, IDisposable
     private readonly MviCompositionScope _scope;
     internal CancellationTokenSource Lifetime { get; } = new();
     internal MviFeatureInstance? Owner { get; set; }
+    internal bool RequiresParent { get; init; }
+    internal bool IsAvailable => Owner?.IsAvailable ?? !RequiresParent;
     private readonly object _requestGate = new();
     private int _activeRequests;
     private TaskCompletionSource? _requestsDrained;
@@ -63,6 +65,26 @@ public sealed class MviMediatorEndpoint : IMviMediator, IDisposable
     /// <returns>处理器返回的业务响应。</returns>
     public ValueTask<TResponse> SendAsync<TResponse>(IMviRequest<TResponse> request, CancellationToken cancellationToken = default)
         => _scope.SendAsync(InstanceId, request, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<TResponse> SendToAsync<TResponse>(Guid instanceId, IMviRequest<TResponse> request, CancellationToken cancellationToken = default)
+        => _scope.SendAsync(InstanceId, request, cancellationToken, instanceId);
+
+    /// <inheritdoc/>
+    public ValueTask<TResponse> SendToAsync<TResponse>(string componentKey, IMviRequest<TResponse> request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(componentKey);
+        return _scope.SendAsync(InstanceId, request, cancellationToken, componentKey: componentKey);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<TResponse> SendAcrossAsync<TResponse>(IMviMediator target, IMviRequest<TResponse> request, CancellationToken cancellationToken = default)
+    {
+        if (target is not MviMediatorEndpoint destination) throw new ArgumentException("需要目标组件端点。", nameof(target));
+        ObjectDisposedException.ThrowIf(!IsAvailable, this);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token, cancellationToken);
+        return await destination.SendToAsync(destination.InstanceId, request, linked.Token).ConfigureAwait(false);
+    }
 
     /// <summary>发布事实并返回同步接纳明细，不等待后续副作用。</summary>
     /// <typeparam name="TNotification">通知类型。</typeparam>

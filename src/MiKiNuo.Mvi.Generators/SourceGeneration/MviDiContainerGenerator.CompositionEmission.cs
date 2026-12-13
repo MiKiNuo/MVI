@@ -43,8 +43,12 @@ public sealed partial class MviDiContainerGenerator
                     + (tree ? root.FeatureName + "Component" : composition.Name) + "Async()");
                 builder.AppendLine("    {");
                 builder.AppendLine("        " + CompositionScopeTypeName + " scope = new();");
-                builder.AppendLine(tree ? "        " + FeatureInstanceTypeName + "? created = null;" :
-                    "        global::System.Collections.Generic.List<" + FeatureInstanceTypeName + "> created = new();");
+                if (tree)
+                {
+                    EmitTree(builder, composition, result);
+                    continue;
+                }
+                builder.AppendLine("        global::System.Collections.Generic.List<" + FeatureInstanceTypeName + "> created = new();");
                 builder.AppendLine("        try");
                 builder.AppendLine("        {");
 
@@ -56,13 +60,7 @@ public sealed partial class MviDiContainerGenerator
                     builder.AppendLine("            var (" + variableName + ", " + variableName + "Services) =");
                     builder.AppendLine("                await " + member.Feature.InstanceCoreMethodName + "("
                         + variableName + "Endpoint, " + member.Feature.StateTypeName + ".Initial).ConfigureAwait(false);");
-                    if (!tree) builder.AppendLine("            created.Add(" + variableName + ");");
-                    else if (member.Parent is null)
-                    {
-                        builder.AppendLine("            created = node0;");
-                        builder.AppendLine("            await node0.Own(scope).ConfigureAwait(false);");
-                    }
-                    else builder.AppendLine("            await " + member.Parent.VariableName + ".Own(" + variableName + ").ConfigureAwait(false);");
+                    builder.AppendLine("            created.Add(" + variableName + ");");
                 }
 
                 foreach (Models.CompositionRouteInfo route in composition.Routes)
@@ -86,7 +84,7 @@ public sealed partial class MviDiContainerGenerator
                         + subscription.Subscriber.Feature.Handler!.TypeName + ">()." + subscription.AcceptorMethodName + "(notification));");
                 }
 
-                builder.AppendLine(tree ? "            return node0;" : "            return new " + composition.TypeName + "(scope, "
+                builder.AppendLine("            return new " + composition.TypeName + "(scope, "
                     + string.Join(", ", composition.Members.Select(member => member.VariableName)) + ");");
                 builder.AppendLine("        }");
                 builder.AppendLine("        catch (global::System.Exception failure)");
@@ -94,8 +92,7 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("            global::System.Exception? cleanupFailure = null;");
                 builder.AppendLine("            try");
                 builder.AppendLine("            {");
-                builder.AppendLine(tree ? "                if (created is null) scope.Dispose(); else await created.DisposeAsync().ConfigureAwait(false);" :
-                    "                await " + composition.TypeName + ".DisposeMembersAsync(created, scope).ConfigureAwait(false);");
+                builder.AppendLine("                await " + composition.TypeName + ".DisposeMembersAsync(created, scope).ConfigureAwait(false);");
                 builder.AppendLine("            }");
                 builder.AppendLine("            catch (global::System.Exception cleanup) { cleanupFailure = cleanup; }");
                 builder.AppendLine("            if (cleanupFailure is null)");
@@ -108,6 +105,49 @@ public sealed partial class MviDiContainerGenerator
                 builder.AppendLine("    }");
                 builder.AppendLine();
             }
+        }
+
+        private static void EmitTree(StringBuilder builder, Models.CompositionInfo composition, string result)
+        {
+            builder.AppendLine("        try { return (" + result + ")await node0().ConfigureAwait(false); }");
+            builder.AppendLine("        catch { scope.Dispose(); throw; }");
+            foreach (var member in composition.Members.GroupBy(item => item.Feature).Select(group => group.First()))
+            {
+                var feature = member.Feature;
+                builder.AppendLine("        async global::System.Threading.Tasks.ValueTask<" + FeatureInstanceTypeName + "> " + member.VariableName + "()");
+                builder.AppendLine("        {");
+                builder.AppendLine("            var endpoint = scope.CreateEndpoint(global::System.Guid.NewGuid(), " + (member.Parent is null ? "false" : "true") + ");");
+                builder.AppendLine("            try");
+                builder.AppendLine("            {");
+                builder.AppendLine("                var (instance, services) = await " + feature.InstanceCoreMethodName + "(endpoint, " + feature.StateTypeName + ".Initial).ConfigureAwait(false);");
+                builder.AppendLine("                try");
+                builder.AppendLine("                {");
+                if (member.Parent is null) builder.AppendLine("                    await instance.Own(scope).ConfigureAwait(false);");
+                foreach (var route in composition.Routes.Where(route => route.Provider == member))
+                    builder.AppendLine("                    scope.Register<" + route.RequestTypeName + ", " + route.ResponseTypeName + ">(instance.Id, (request, token) => services.Resolve<" + feature.Handler!.TypeName + ">()." + route.HandlerMethodName + "(request, token));");
+                foreach (var subscription in composition.Subscriptions.Where(item => item.Subscriber == member))
+                    builder.AppendLine("                    scope.Subscribe<" + subscription.NotificationTypeName + ">(instance.Id, notification => services.Resolve<" + feature.Handler!.TypeName + ">()." + subscription.AcceptorMethodName + "(notification));");
+                var children = composition.Members.Where(item => item.Parent == member).ToArray();
+                foreach (var child in children.Select(item => item.Feature).Distinct())
+                {
+                    var factory = composition.Members.First(item => item.Feature == child).VariableName;
+                    builder.AppendLine("                    instance.RegisterChild<" + (child.ViewModel ?? child.Handler!).TypeName + ">(" + factory + ");");
+                }
+                foreach (var child in children)
+                    builder.AppendLine("                    await instance.AddChildAsync<" + (child.Feature.ViewModel ?? child.Feature.Handler!).TypeName + ">().ConfigureAwait(false);");
+                builder.AppendLine("                    return instance;");
+                builder.AppendLine("                }");
+                builder.AppendLine("                catch (global::System.Exception failure)");
+                builder.AppendLine("                {");
+                builder.AppendLine("                    try { await instance.DisposeAsync().ConfigureAwait(false); }");
+                builder.AppendLine("                    catch (global::System.Exception cleanup) { throw new global::System.AggregateException(failure, cleanup); }");
+                builder.AppendLine("                    throw;");
+                builder.AppendLine("                }");
+                builder.AppendLine("            }");
+                builder.AppendLine("            catch { endpoint.Dispose(); throw; }");
+                builder.AppendLine("        }");
+            }
+            builder.AppendLine("    }");
         }
 
         /// <summary>

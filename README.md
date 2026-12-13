@@ -142,7 +142,7 @@ Handler 编排业务，Store 持有组件的业务状态。评审时检查三件
 ### 并发、取消和释放
 
 - Handler 可以并发执行；Reducer 提交在 Store 锁内串行完成。不能假设 Intent 的完成顺序等于派发顺序。
-- 每层 Middleware 可以短路，或在本层执行期间调用一次 `nextStep()`。本层结束后再调用会被拒绝。Store 会等待已启动的续步退出，再释放派发名额。如果用 `AsTask()` 转换续步，中间件须等待或返回转换后的任务以观察失败。
+- 每层 Middleware 可以短路，或在本层执行期间调用一次 `nextStep()`。本层结束后再调用会被拒绝。Store 会等待已启动的续步退出，再释放派发名额。即使中间件只调用 `nextStep().AsTask()` 而未等待，也不会丢失下游异常。
 - `TryReduce(guard, mutation)` 在同一个锁内判断当前状态并提交，适用于忙碌保护等原子检查。不要先读取 `context.State` 再假定后续提交仍基于同一版本。
 - 锁不会跨越异步等待或观察者回调；状态按提交顺序发布，重入派发不会打乱该发布顺序。
 - `DispatchAsync` 等待该 Handler 的完整工作，执行容量满时立即拒绝。`TryPost` 仅报告有界队列是否接纳；已接纳通知等待执行容量，不因直接派发暂时占满容量而被丢弃，业务失败通过 `Errors` 观察。
@@ -169,27 +169,34 @@ Middleware 负责日志、耗时统计、通用权限检查和通用参数校验
 
 Middleware 通过只读的 `IMviMiddlewareContext<TState>` 读取当前状态，不能提交 Mutation。框架自动识别正常短路并返回 `ShortCircuited`，不要求中间件手写执行结果。详见 [ADR 0018](docs/adr/0018-middleware-boundaries.md)。
 
-异常处理的目标规则是：Middleware 可以观察下游异常，不能把失败改成正常完成或短路。非关键日志、统计故障可在中间件内部捕获并报告，未处理的自身异常正常传播。如果登录服务和后续日志记录都失败，调用方收到原始登录异常，框架另行报告日志异常。当前 V2 仍允许中间件消化下游异常，迁移要求见 [ADR 0019](docs/adr/0019-middleware-exceptions.md)。
+Middleware 可以观察下游异常，不能把失败改成正常完成或短路。非关键日志、统计故障可在中间件内部捕获并报告，未处理的自身异常正常传播。如果登录服务和后续日志记录都失败，调用方收到原始登录异常，框架另行报告日志异常。详见 [ADR 0019](docs/adr/0019-middleware-exceptions.md)。
 
 ### 绑定就绪与错误观察
 
 没有自定义构造函数时，生成器负责初始化 ViewModel。自定义构造函数须在自身依赖和字段就绪后调用一次 `InitializeBindings()`；生成工厂返回前会调用 `VerifyBindingsInitialized()`，手工构造也可调用它检查。该检查不等待 UI 首次投影；遗漏初始化时，生成 command 的 getter 会明确抛错，而不是返回 null。
 
-当前 V2 的 `DispatchFailed` 在派发失败的执行线程通知，事件参数只保留 `Exception` 和 `IntentType`，不再保留原始 `Intent`；使用旧事件参数的调用方需迁移到类型标识。正常取消不触发失败事件，显式异步调用仍保留取消。`Command.UnhandledException` 仍在 UI 上通知且不保存参数；两种错误事件都隔离观察者异常，避免遮蔽原始故障。`Exception.Message`、`Data` 和内部异常不保证脱敏，不能直接视为安全日志内容。
-
 同一 command 尚未执行的 `CanExecuteChanged` 投递会合并，回调读取当时的可执行状态；State 发布及完整投影不合并、不跳过。生成的事件 adapter 使用程序集独立的内部命名空间，本程序集自动导入，继续使用 `control.ToEventSource().EventName`，不要依赖生成类型的完整名称。
 
-命令启动或结束时，`CanExecuteChanged` 投递失败会交给 R3 全局异常处理器，不改变 `ExecuteAsync` 的完成、异常或取消结果。平台 `Execute` 报告业务异常时，如果 `UnhandledException` 也无法投递，R3 会收到包含业务异常和投递异常的 `AggregateException`。
+命令启动或结束时，`CanExecuteChanged` 投递失败会交给 R3 全局异常处理器，不改变 `ExecuteAsync` 的完成、异常或取消结果。
 
-### 统一错误流（设计已确认，尚未实现）
+### 统一错误流
 
-应用宿主将通过当前 MVI 应用实例的 `app.Errors` 集中观察异常。这个只读的 R3 `Observable<MviError>` 将异常作为普通数据发布，不缓存、不回放，应用实例释放时结束。同一条流串行通知观察者，不自动切换到 UI 线程。需要更新界面时，订阅方须显式切换线程。
+应用宿主通过生成容器 `GeneratedMviContainer` 的 `app.Errors` 集中观察异常。这个只读的 R3 `Observable<MviError>` 将异常作为普通数据发布，不缓存、不回放，应用实例释放时结束。同一条流串行通知观察者，不自动切换到 UI 线程。需要更新界面时，订阅方须显式切换线程。
 
 同一次故障沿调用链传播时只报告一次，显式异步调用方仍能捕获原始异常。次要异常单独报告。正常取消、并发拒绝和正常短路不产生错误报告。报告不附带输入内容，宿主写日志前仍须对异常本身脱敏，见 [ADR 0020](docs/adr/0020-application-error-stream.md)。
 
-迁移时移除 `Store.Errors`、`DispatchFailed` 和 `Command.UnhandledException`，不保留兼容层。订阅和迁移规则见 [ADR 0021](docs/adr/0021-error-stream-lifecycle.md)。
+已移除 `Store.Errors`、`DispatchFailed` 和 `Command.UnhandledException`，不保留兼容层。订阅和迁移规则见 [ADR 0021](docs/adr/0021-error-stream-lifecycle.md)。
 
-应用宿主自动注入错误流。独立使用 Store 或 Command 时，可以手动创建并共享 `MviErrorStream`，也可以省略 `errorStream` 参数。省略时，显式异步调用仍传播原始异常，无人等待的后台异常交给 R3 全局异常处理器兜底。错误流由创建方释放，见 [ADR 0022](docs/adr/0022-standalone-error-stream.md)。
+先释放所有组件，再释放容器。宿主自动注入错误流：
+
+```csharp
+using var app = new GeneratedMviContainer();
+using var subscription = app.Errors.Subscribe(error =>
+    Console.Error.WriteLine($"{error.ComponentType} {error.InstanceId} {error.IntentType} {error.Source} secondary={error.IsSecondary}"));
+await using var composition = await app.CreateAppCompositionAsync();
+```
+
+独立使用 Store 或 Command 时，可以手动创建并共享 `MviErrorStream`，也可以省略 `errorStream` 参数。省略时，显式异步调用仍传播原始异常，无人等待的后台异常交给 R3 全局异常处理器兜底。错误流由创建方释放，见 [ADR 0022](docs/adr/0022-standalone-error-stream.md)。
 
 ## 项目结构
 

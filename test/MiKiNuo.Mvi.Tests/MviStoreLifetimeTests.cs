@@ -61,8 +61,9 @@ public sealed class MviStoreLifetimeTests
     [Test] public async Task PostedFailureIsObservableAsync()
     {
         TaskCompletionSource<Exception> failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("probe")));
-        using var subscription = store.Errors.Subscribe(error => failed.TrySetResult(error));
+        using var stream = new MviErrorStream();
+        await using var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("probe")), errorStream: stream);
+        using var subscription = stream.Errors.Subscribe(error => failed.TrySetResult(error.Exception));
         await Assert.That(store.TryPost(new CounterIntent.Run())).IsTrue();
         Exception error = await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await Assert.That(error.Message).IsEqualTo("probe");
@@ -77,21 +78,22 @@ public sealed class MviStoreLifetimeTests
         TaskCompletionSource ready = TestCheck.Signal(), delivered = TestCheck.Signal();
         TaskCompletionSource<Exception> failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         InvalidOperationException warmupFailure = new("warmup");
+        using var stream = new MviErrorStream();
         await using var store = new MviStore<CounterState, CounterIntent>(CounterState.Initial,
             new CounterHandler(async (_, _) =>
             {
                 if (!ready.Task.IsCompleted) throw warmupFailure;
                 entered.TrySetResult();
                 await release.Task;
-            }), new CounterReducer(), notificationCapacity: 2, maxConcurrentIntents: 1);
+            }), new CounterReducer(), notificationCapacity: 2, maxConcurrentIntents: 1, errorStream: stream);
         using var states = store.States.Subscribe(state =>
         {
             if (state.Label == "delivered") delivered.TrySetResult();
         });
-        using var errors = store.Errors.Subscribe(error =>
+        using var errors = stream.Errors.Subscribe(error =>
         {
-            if (ReferenceEquals(error, warmupFailure)) ready.TrySetResult();
-            else failed.TrySetResult(error);
+            if (ReferenceEquals(error.Exception, warmupFailure)) ready.TrySetResult();
+            else failed.TrySetResult(error.Exception);
         });
         store.TryPost(new CounterIntent.Run());
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -118,10 +120,11 @@ public sealed class MviStoreLifetimeTests
     {
         TaskCompletionSource entered = TestCheck.Signal(), release = TestCheck.Signal();
         var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        using var stream = new MviErrorStream();
         await using var store = new MviStore<CounterState, CounterIntent>(CounterState.Initial,
             new CounterHandler(async (_, _) => { entered.TrySetResult(); await release.Task; }),
-            new CounterReducer(), notificationCapacity: 1, maxConcurrentIntents: 1);
-        using var subscription = store.Errors.Subscribe(errors.Enqueue);
+            new CounterReducer(), notificationCapacity: 1, maxConcurrentIntents: 1, errorStream: stream);
+        using var subscription = stream.Errors.Subscribe(error => errors.Enqueue(error.Exception));
         Task operation = store.DispatchAsync(new CounterIntent.Run()).AsTask();
         Task closing = Task.CompletedTask;
         try
@@ -149,8 +152,9 @@ public sealed class MviStoreLifetimeTests
     public async Task PostedFailureReleasesExecutionCapacityAsync()
     {
         TaskCompletionSource<Exception> failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("posted")), capacity: 1);
-        using var subscription = store.Errors.Subscribe(error => failed.TrySetResult(error));
+        using var stream = new MviErrorStream();
+        await using var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("posted")), capacity: 1, errorStream: stream);
+        using var subscription = stream.Errors.Subscribe(error => failed.TrySetResult(error.Exception));
         await Assert.That(store.TryPost(new CounterIntent.Run())).IsTrue();
         await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await store.DispatchAsync(new CounterIntent.Increment());
@@ -162,8 +166,9 @@ public sealed class MviStoreLifetimeTests
     public async Task ThrowingErrorObserverDoesNotBreakDrainAsync()
     {
         TaskCompletionSource reported = TestCheck.Signal();
-        var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("posted")), capacity: 1);
-        using var subscription = store.Errors.Subscribe(_ => { reported.TrySetResult(); throw new InvalidOperationException("observer"); });
+        using var stream = new MviErrorStream();
+        var store = TestCheck.Store(new((_, _) => throw new InvalidOperationException("posted")), capacity: 1, errorStream: stream);
+        using var subscription = stream.Errors.Subscribe(_ => { reported.TrySetResult(); throw new InvalidOperationException("observer"); });
         await Assert.That(store.TryPost(new CounterIntent.Run())).IsTrue();
         await reported.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await store.DispatchAsync(new CounterIntent.Increment());

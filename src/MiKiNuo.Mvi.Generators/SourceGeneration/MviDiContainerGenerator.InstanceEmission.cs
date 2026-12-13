@@ -74,7 +74,8 @@ public sealed partial class MviDiContainerGenerator
                 string middlewareType = "global::MiKiNuo.Mvi.Runtime.MVI.Middleware.IMviMiddleware<" + feature.StateTypeName + ", " + feature.IntentTypeName + ">";
                 builder.AppendLine("            services.Factories.Add(typeof(" + feature.StoreTypeName + "), () => new " + store + "(");
                 builder.AppendLine("                initialState, " + handler + ", services.Resolve<" + feature.Reducer.TypeName + ">(),");
-                builder.AppendLine("                new " + middlewareType + "[] { " + string.Join(", ", feature.Middlewares.Select(middleware => "services.Resolve<" + middleware.TypeName + ">()")) + " }));");
+                builder.AppendLine("                new " + middlewareType + "[] { " + string.Join(", ", feature.Middlewares.Select(middleware => "services.Resolve<" + middleware.TypeName + ">()")) + " },");
+                builder.AppendLine("                errorStream: _errors, componentType: typeof(" + (feature.ViewModel?.TypeName ?? feature.Handler.TypeName) + "), instanceId: endpoint.InstanceId));");
                 if (feature.ViewModel is not null) EmitInstanceComponent(builder, feature.ViewModel);
                 builder.AppendLine("            " + feature.StoreTypeName + " store = services.Resolve<" + feature.StoreTypeName + ">();");
                 builder.AppendLine("            services.Stops.Add(((" + store + ")store).Stop);");

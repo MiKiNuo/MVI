@@ -7,6 +7,42 @@ using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 /// <summary>验证组合范围内的请求与通知。</summary>
 public sealed class MviCompositionMediatorTests
 {
+    /// <summary>指定实例不回退到其他明细，跨处方必须显式选择工作区。</summary>
+    [Test]
+    public async Task ExplicitTargetNeverFallsBackAsync()
+    {
+        using MviCompositionScope first = new();
+        using MviCompositionScope second = new();
+        using var search = first.CreateEndpoint(Guid.NewGuid());
+        using var western = first.CreateEndpoint(Guid.NewGuid());
+        using var herbal = first.CreateEndpoint(Guid.NewGuid());
+        using var foreign = second.CreateEndpoint(Guid.NewGuid());
+        first.Register<Query, string>(western.InstanceId, (_, _) => ValueTask.FromResult("西药"));
+        first.Register<Query, string>(herbal.InstanceId, (_, _) => ValueTask.FromResult("中药"));
+        second.Register<Query, string>(foreign.InstanceId, (_, _) => ValueTask.FromResult("另一张处方"));
+        IMviMediator mediator = search;
+        await Assert.That(await mediator.SendToAsync(herbal.InstanceId, new Query())).IsEqualTo("中药");
+        await TestCheck.ThrowsAsync<MviMediatorRouteNotFoundException>(() => mediator.SendToAsync(foreign.InstanceId, new Query()).AsTask());
+        await Assert.That(await mediator.SendAcrossAsync(foreign, new Query())).IsEqualTo("另一张处方");
+        herbal.Dispose();
+        await TestCheck.ThrowsAsync<MviMediatorRouteNotFoundException>(() => mediator.SendToAsync(herbal.InstanceId, new Query()).AsTask());
+    }
+
+    /// <summary>仅有一个明细时才允许自动路由。</summary>
+    [Test]
+    public async Task OnlyUniqueLocalDetailReceivesAutomaticRequestsAsync()
+    {
+        using MviCompositionScope scope = new();
+        using var search = scope.CreateEndpoint(Guid.NewGuid());
+        using var western = scope.CreateEndpoint(Guid.NewGuid());
+        using var herbal = scope.CreateEndpoint(Guid.NewGuid());
+        await TestCheck.ThrowsAsync<MviMediatorRouteNotFoundException>(() => search.SendAsync(new Query()).AsTask());
+        scope.Register<Query, string>(western.InstanceId, (_, _) => ValueTask.FromResult("西药"));
+        await Assert.That(await search.SendAsync(new Query())).IsEqualTo("西药");
+        scope.Register<Query, string>(herbal.InstanceId, (_, _) => ValueTask.FromResult("中药"));
+        await TestCheck.ThrowsAsync<InvalidOperationException>(() => search.SendAsync(new Query()).AsTask());
+    }
+
     /// <summary>端点注销必须等待已准入的同步接纳回调退出。</summary>
     [Test]
     public async Task EndpointCloseWaitsForAdmittedNotificationAsync()
@@ -73,7 +109,8 @@ public sealed class MviCompositionMediatorTests
         });
         scope.Bind<Query>(sender.InstanceId, target.InstanceId);
         Task<string>? waiting = sendBeforeAttach ? sender.SendAsync(new Query()).AsTask() : null;
-        await using var feature = await new GeneratedMviContainer().CreateMedicineSearchInstanceAsync(target);
+        using var app = new GeneratedMviContainer();
+        await using var feature = await app.CreateMedicineSearchInstanceAsync(target);
         await feature.Own(dependency);
         waiting ??= sender.SendAsync(new Query()).AsTask();
         Task closing = feature.DisposeAsync().AsTask();

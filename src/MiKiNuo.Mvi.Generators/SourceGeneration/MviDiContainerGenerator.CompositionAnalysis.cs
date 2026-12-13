@@ -269,13 +269,18 @@ public sealed partial class MviDiContainerGenerator
                 }
 
                 CollectDispatcherDeclarations(member, dispatcherSymbol, routeHandlers, subscriptions, context);
-                if (requestInterface is not null)
+                if (member.Feature.Declaration is null && requestInterface is not null)
                 {
                     CollectConsumedRequests(member, dispatcherSymbol, compilation, requestInterface, context, consumers);
                 }
             }
 
-            List<Models.CompositionRouteInfo> routes = BuildRoutes(
+            var routes = members[0].Feature.Declaration is not null
+                ? routeHandlers.Select(provider => new Models.CompositionRouteInfo(
+                    provider.RequestType.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat),
+                    provider.ResponseType.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat),
+                    provider.Member, provider.HandlerMethodName, new List<Models.CompositionMemberInfo>())).ToList()
+                : BuildRoutes(
                 routeHandlers,
                 consumers,
                 declaration,
