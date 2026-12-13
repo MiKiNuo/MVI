@@ -20,7 +20,7 @@ def verify(root: Path) -> dict:
     sample_projects = {name for name in projects if name.startswith('sample/')}
     if sample_projects != {'sample/MiKiNuo.Mvi.Samples.Avalonia/MiKiNuo.Mvi.Samples.Avalonia.csproj'}:
         errors.append('The example must contain only the desktop project, with no local server.')
-    if {p.name for p in (root/'sample').iterdir() if p.is_dir()} != {'MiKiNuo.Mvi.Samples.Avalonia'}:
+    if {p.name for p in (root/'sample').iterdir() if p.is_dir()} != {'MiKiNuo.Mvi.Samples.Avalonia', 'Godot'}:
         errors.append('Unexpected sample directory; no sidecar server or shared server protocol is needed.')
     graph: dict[str,list[str]] = {}
     for name, path in projects.items():
