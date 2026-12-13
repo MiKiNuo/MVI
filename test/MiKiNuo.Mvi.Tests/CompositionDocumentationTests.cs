@@ -20,7 +20,7 @@ public sealed class CompositionDocumentationTests
         CSharpCompilation compilation = CreateRecordsCompilation(includeParameterDocs: false);
         await VerifyCompilationAsync(compilation);
         ImmutableArray<Diagnostic> diagnostics = await AnalyzeAsync(compilation);
-        await Assert.That(diagnostics.Count(diagnostic => diagnostic.Id == "DOC0003")).IsEqualTo(14);
+        await Assert.That(diagnostics.Count(diagnostic => diagnostic.Id == "DOC0003")).IsEqualTo(19);
     }
 
     /// <summary>实际示例记录必须可编译，且所有位置属性均具有中文 XML 文档并通过分析器。</summary>
@@ -49,7 +49,7 @@ public sealed class CompositionDocumentationTests
                 }
             }
         }
-        await Assert.That(checkedProperties).IsEqualTo(14);
+        await Assert.That(checkedProperties).IsEqualTo(19);
     }
 
     private static async Task VerifyCompilationAsync(CSharpCompilation compilation)
