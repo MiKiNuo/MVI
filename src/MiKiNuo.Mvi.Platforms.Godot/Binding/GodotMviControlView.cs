@@ -16,6 +16,7 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
 {
     private MviDisposableBag? _bindingBag;
     private IMviResolver? _resolver;
+    private bool _detached;
 
     /// <summary>
     /// 获取当前绑定的 ViewModel。
@@ -45,6 +46,12 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
         Unbind();
         ViewModel = viewModel;
         _resolver = resolver;
+        if (_detached) return;
+        Install(viewModel, resolver);
+    }
+
+    private void Install(TViewModel viewModel, IMviResolver resolver)
+    {
         try
         {
             _bindingBag = MviViewBinding.Install(bag => { OnBind(viewModel, bag); OnBindSlots(viewModel, bag, resolver); });
@@ -76,10 +83,15 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
     public override void _ExitTree()
 #pragma warning restore CODE0002
     {
-        _bindingBag?.Dispose();
+        _detached = true;
+        MviDisposableBag? previous = _bindingBag;
         _bindingBag = null;
-        OnUnbind();
-        base._ExitTree();
+        try { previous?.Dispose(); }
+        finally
+        {
+            try { OnUnbind(); }
+            finally { base._ExitTree(); }
+        }
     }
 
     /// <summary>重新进入场景树时恢复最近一次绑定。</summary>
@@ -88,8 +100,9 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
 #pragma warning restore CODE0002
     {
         base._EnterTree();
+        _detached = false;
         if (_bindingBag is null && ViewModel is not null && _resolver is not null)
-            Bind(ViewModel, _resolver);
+            Install(ViewModel, _resolver);
     }
 
     /// <summary>
@@ -112,7 +125,7 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
 
     /// <summary>
     /// 组合模式槽位绑定钩子；由源生成器在子类 <c>override</c> 实现，
-    /// 子类可在 <see cref="OnBind"/> 末尾手动调用本方法以激活源生成器 emit 的槽位绑定逻辑。
+    /// 每次安装绑定时由基类自动调用一次。
     /// <para>
     /// 基类提供空实现；不依赖源生成器的 View（如无 [MviSlot] 字段）会得到一个零成本的默认行为。
     /// </para>
@@ -164,6 +177,26 @@ public abstract partial class GodotMviControlView<TViewModel> : Control, IMviGod
         source.PropertyChanged += Handler;
         bindings.Add(() => source.PropertyChanged -= Handler);
         update();
+    }
+
+    /// <summary>双向绑定输入草稿，回车复用按钮命令，不将信号参数作为业务载荷。</summary>
+    protected static void BindLineEdit(LineEdit input, INotifyPropertyChanged source, string propertyName,
+        Func<string> read, Action<string> write, IMviCommand submit, MviDisposableBag bindings)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(write);
+        ArgumentNullException.ThrowIfNull(bindings);
+        BindPropertyChanged(source, propertyName, () =>
+        {
+            string value = read();
+            if (input.Text != value) input.Text = value;
+        }, bindings);
+        LineEdit.TextChangedEventHandler changed = write.Invoke;
+        input.TextChanged += changed;
+        bindings.Add(() => input.TextChanged -= changed);
+        BindEvent<string, LineEdit.TextSubmittedEventHandler>(handler => input.TextSubmitted += handler,
+            handler => input.TextSubmitted -= handler, handler => handler.Invoke, submit, bindings, static _ => null);
     }
 
     /// <summary>

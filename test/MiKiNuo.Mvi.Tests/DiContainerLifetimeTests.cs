@@ -35,25 +35,9 @@ public sealed class DiContainerLifetimeTests
     {
         GeneratedMviContainer container = new();
 
-        AppComposition composition = await container.CreateAppCompositionAsync();
-
-        await Assert.That(composition.AppShell).IsNotNull();
-        await Assert.That(composition.Login).IsNotNull();
-        await Assert.That(composition.Register).IsNotNull();
-        await Assert.That(composition.ResetPassword).IsNotNull();
-        await Assert.That(composition.Home).IsNotNull();
-
-        Guid[] ids =
-        [
-            composition.AppShell.Id,
-            composition.Login.Id,
-            composition.Register.Id,
-            composition.ResetPassword.Id,
-            composition.Home.Id,
-        ];
+        await using var composition = await container.CreateAppShellComponentAsync();
+        var ids = composition.Children.Select(child => child.Id).Append(composition.Id);
         await Assert.That(ids.Distinct().Count()).IsEqualTo(5);
-
-        await composition.DisposeAsync();
     }
 
     /// <summary>
@@ -63,19 +47,14 @@ public sealed class DiContainerLifetimeTests
     public async Task InstanceFactory_Should_CreateIndependentInstancesAsync()
     {
         GeneratedMviContainer container = new();
-        using MiKiNuo.Mvi.Runtime.MVI.Mediator.MviCompositionScope scope = new();
-
-        MiKiNuo.Mvi.Runtime.MVI.Composition.MviFeatureInstance<MiKiNuo.Mvi.Samples.Avalonia.Features.Login.LoginViewModel> first =
-            await container.CreateLoginInstanceAsync(scope.CreateEndpoint(Guid.NewGuid()));
-        MiKiNuo.Mvi.Runtime.MVI.Composition.MviFeatureInstance<MiKiNuo.Mvi.Samples.Avalonia.Features.Login.LoginViewModel> second =
-            await container.CreateLoginInstanceAsync(scope.CreateEndpoint(Guid.NewGuid()));
+        await using var first = await container.CreateAppShellComponentAsync();
+        await using var second = await container.CreateAppShellComponentAsync();
 
         await Assert.That(ReferenceEquals(first, second)).IsFalse();
         await Assert.That(ReferenceEquals(first.ViewModel, second.ViewModel)).IsFalse();
         await Assert.That(first.Id).IsNotEqualTo(second.Id);
 
-        await first.DisposeAsync();
-        await second.DisposeAsync();
+        await Assert.That(first.Children[0].Id).IsNotEqualTo(second.Children[0].Id);
     }
 
     /// <summary>

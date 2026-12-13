@@ -1,5 +1,6 @@
 namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
 /// <summary>登录绑定契约；没有业务代码、构造函数或转发方法。</summary>
+[MviComponent]
 public sealed partial class LoginViewModel : MviViewModelBase<LoginState, LoginIntent>
 {
     /// <summary>获取或设置用户名，仅保存在本地输入缓冲。</summary>

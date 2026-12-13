@@ -8,12 +8,48 @@ using MiKiNuo.Mvi.Binding.Command;
 using MiKiNuo.Mvi.Platforms.Avalonia.Views;
 using MiKiNuo.Mvi.Platforms.Avalonia.Events;
 using MiKiNuo.Mvi.Samples.Avalonia.Composition;
+using MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
+using MiKiNuo.Mvi.Samples.Avalonia.Features.Shell;
+using MiKiNuo.Mvi.Runtime.MVI.Composition;
+using MiKiNuo.Mvi.Binding.Slot;
+using Avalonia.LogicalTree;
 using TUnit.Assertions;
 using TUnit.Core;
 namespace MiKiNuo.Mvi.Tests;
 /// <summary>使用真实 Headless 控件和路由事件验证绑定生命周期。</summary>
 public sealed class AvaloniaBindingTests
 {
+    /// <summary>真实登录布局重挂后仍显示树中草稿，回车与按钮使用同一个业务命令。</summary>
+    [Test]
+    public async Task LoginSlotRestoresDraftAsync()
+    {
+        await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApp));
+        var root = new SampleCompositionRoot(new MiKiNuo.Mvi.Platforms.Avalonia.Threading.AvaloniaMviUiDispatcher());
+        await using var tree = await root.CreateAsync();
+        var login = tree.Children.OfType<IMviComponent<LoginViewModel>>().Single().ViewModel;
+        bool result = await session.Dispatch(() =>
+        {
+            AppShellView shell = new();
+            shell.BindComponent(tree, root.Container, root);
+            Window window = new() { Content = shell };
+            window.Show();
+            try
+            {
+                var name = shell.GetLogicalDescendants().OfType<TextBox>().First();
+                name.Text = "tester";
+                window.Content = null;
+                window.Content = shell;
+                var controls = shell.GetLogicalDescendants().ToArray();
+                return controls.OfType<LoginView>().Single().DataContext == login
+                    && controls.OfType<TextBox>().First().Text == "tester"
+                    && controls.OfType<TextBox>().All(box => MviEvents.GetEnterCommand(box) == login.SubmitCommand)
+                    && controls.OfType<Button>().Single(button => Equals(button.Content, "提交")).Command == login.SubmitCommand;
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        await Assert.That(result).IsTrue();
+    }
+
     /// <summary>实际 Enter 事件、换绑、卸载、重挂载均只使用当前命令。</summary>
     [Test] public async Task EnterCommandUsesCurrentBindingAsync()
     {

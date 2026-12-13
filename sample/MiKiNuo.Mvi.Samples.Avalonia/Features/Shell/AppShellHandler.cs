@@ -2,7 +2,6 @@ using MiKiNuo.Mvi.Samples.Avalonia.Features.Home;
 namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Shell;
 /// <summary>处理壳的导航；原有组合生成器仍负责请求接线。</summary>
 /// <param name="endpoint">当前组件的通信端点。</param>
-[MviFeature]
 public sealed partial class AppShellHandler(MviMediatorEndpoint endpoint) : MviIntentHandler<AppShellState, AppShellIntent>
 {
     [MviHandle]

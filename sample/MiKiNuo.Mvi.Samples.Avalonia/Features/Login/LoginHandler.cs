@@ -4,7 +4,6 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
 /// <summary>编排登录业务；异步服务是副作用，状态只能通过 Mutation 提交。</summary>
 /// <param name="auth">认证服务。</param>
 /// <param name="mediator">当前实例的范围内中介端点。</param>
-[MviFeature]
 public sealed partial class LoginHandler(IAuthService auth, IMviMediator mediator) : MviIntentHandler<LoginState, LoginIntent>
 {
     [MviHandle]

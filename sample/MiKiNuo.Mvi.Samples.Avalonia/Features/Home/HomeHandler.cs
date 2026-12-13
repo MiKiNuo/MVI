@@ -2,7 +2,6 @@ using MiKiNuo.Mvi.Samples.Avalonia.Features.Shell;
 namespace MiKiNuo.Mvi.Samples.Avalonia.Features.Home;
 /// <summary>处理大厅意图，并通过原有中介契约请求导航。</summary>
 /// <param name="mediator">范围内中介者。</param>
-[MviFeature]
 public sealed partial class HomeHandler(IMviMediator mediator) : MviIntentHandler<HomeState, HomeIntent>
 {
     [MviHandle]

@@ -12,6 +12,38 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>通过真实平台源码和轻量引擎边界替身验证绑定及调度行为，不替代原生引擎集成测试。</summary>
 public sealed class GodotLifecycleRegressionTests
 {
+    /// <summary>离树期间换绑不响应输入，重挂后按钮与回车各提交一次。</summary>
+    [Test]
+    public void SubmitOnlyUsesMountedBinding()
+    {
+        RunScenario("""
+            var first = new ProbeCommand { Fail = false };
+            var second = new ProbeCommand { Fail = false };
+            var view = new ButtonView { Button = new Godot.Button() };
+            view.Bind(first, new UnusedResolver());
+            view.Attach();
+            view.Input.Edit("alice");
+            view.Button.EmitPressed();
+            view.Enter();
+            view.Detach();
+            view.Bind(second, new UnusedResolver());
+            view.Input.Edit("ignored");
+            view.Button.EmitPressed();
+            view.Enter();
+            Require(second.Executions == 0, "离树期间不能提交");
+            view.Attach();
+            Require(first.Name == "alice" && view.Input.Text == "", "换绑只恢复当前模型的草稿");
+            view.Input.Edit("bob");
+            view.Detach();
+            view.Input.Edit("ignored");
+            view.Attach();
+            Require(view.Input.Text == "bob" && first.Name == "alice", "重挂恢复已绑定草稿");
+            view.Button.EmitPressed();
+            view.Enter();
+            Require(first.Executions == 2 && second.Executions == 2, "每代只提交两次");
+            """);
+    }
+
     /// <summary>按钮首次刷新失败后，绑定入口清理命令和按钮的订阅。</summary>
     [Test]
     public void BindButton_Should_UnsubscribeWhenInitialRefreshFails()
@@ -240,6 +272,16 @@ public sealed class GodotLifecycleRegressionTests
             }
             /// <summary>控件边界。</summary>
             public class Control : Node { }
+            public class LineEdit : Control
+            {
+                public delegate void TextChangedEventHandler(string text);
+                public delegate void TextSubmittedEventHandler(string text);
+                public event TextChangedEventHandler? TextChanged;
+                public event TextSubmittedEventHandler? TextSubmitted;
+                public string Text { get; set; } = "";
+                public void Edit(string text) { Text = text; TextChanged?.Invoke(text); }
+                public void Submit() => TextSubmitted?.Invoke(Text);
+            }
             /// <summary>按钮边界。</summary>
             public class Button : Control
             {
@@ -264,15 +306,22 @@ public sealed class GodotLifecycleRegressionTests
         {
             /// <summary>目标按钮。</summary>
             public Godot.Button Button { get; set; } = null!;
+            public Godot.LineEdit Input { get; } = new();
+            public void Enter() => Input.Submit();
             /// <summary>绑定参数工厂。</summary>
             public Func<object?>? ParameterFactory { get; set; }
             /// <summary>绑定按钮。</summary>
             protected override void OnBind(ProbeCommand viewModel, MviDisposableBag bindings)
-                => BindButton(Button, viewModel, bindings, ParameterFactory);
+            {
+                BindButton(Button, viewModel, bindings, ParameterFactory);
+                BindLineEdit(Input, viewModel, nameof(viewModel.Name), () => viewModel.Name, value => viewModel.Name = value, viewModel, bindings);
+            }
         }
         /// <summary>可触发首次刷新异常的命令。</summary>
-        public sealed class ProbeCommand : IMviCommand
+        public sealed class ProbeCommand : IMviCommand, System.ComponentModel.INotifyPropertyChanged
         {
+            public string Name { get; set; } = "";
+            public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
             /// <summary>首次刷新异常。</summary>
             public Exception Failure { get; } = new InvalidOperationException("首次刷新失败");
             /// <summary>是否抛出刷新异常。</summary>

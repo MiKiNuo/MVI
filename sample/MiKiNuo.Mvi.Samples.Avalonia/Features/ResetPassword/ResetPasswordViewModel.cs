@@ -1,5 +1,6 @@
 namespace MiKiNuo.Mvi.Samples.Avalonia.Features.ResetPassword;
 /// <summary>重置密码绑定契约；没有业务代码、构造函数或转发方法。</summary>
+[MviComponent]
 public sealed partial class ResetPasswordViewModel : MviViewModelBase<ResetPasswordState, ResetPasswordIntent>
 {
     /// <summary>获取或设置用户名，仅保存在本地输入缓冲。</summary>
