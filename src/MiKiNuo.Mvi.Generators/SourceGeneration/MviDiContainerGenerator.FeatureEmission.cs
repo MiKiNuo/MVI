@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace MiKiNuo.Mvi.Generators.SourceGeneration;
@@ -62,7 +63,8 @@ public sealed partial class MviDiContainerGenerator
             builder.AppendLine("    public global::R3.Observable<global::MiKiNuo.Mvi.Runtime.MVI.Store.MviError> Errors => _errors.Errors;");
             builder.AppendLine("    /// <summary>在释放全部组件后结束应用错误流。</summary>");
             builder.AppendLine("    public void Dispose() => _errors.Dispose();");
-            builder.AppendLine("    private readonly " + UiDispatcherTypeName + " _uiDispatcher;");
+            if (features.Any(feature => feature.ViewModel is not null))
+                builder.AppendLine("    private readonly " + UiDispatcherTypeName + " _uiDispatcher;");
             builder.AppendLine();
         }
 
@@ -74,7 +76,7 @@ public sealed partial class MviDiContainerGenerator
             IReadOnlyList<Models.DiServiceInfo> services,
             IReadOnlyList<Models.MviFeatureInfo> features)
         {
-            if (features.Count == 0)
+            if (!features.Any(feature => feature.ViewModel is not null))
             {
                 EmitConstructor(builder, services);
                 return;
@@ -118,7 +120,7 @@ public sealed partial class MviDiContainerGenerator
             IReadOnlyList<Models.DiServiceInfo> services,
             IReadOnlyList<Models.MviFeatureInfo> features)
         {
-            if (features.Count == 0)
+            if (!features.Any(feature => feature.ViewModel is not null))
             {
                 EmitResolveMethods(builder);
                 return;

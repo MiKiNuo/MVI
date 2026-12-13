@@ -87,7 +87,10 @@ public sealed partial class MviDiContainerGenerator
                         _root = root;
                         _cache.Add(typeof(global::MiKiNuo.Mvi.Runtime.MVI.Mediator.IMviMediator), endpoint);
                         _cache.Add(typeof(global::MiKiNuo.Mvi.Runtime.MVI.Mediator.MviMediatorEndpoint), endpoint);
-                        _cache.Add(typeof(global::MiKiNuo.Mvi.Binding.Threading.IMviUiDispatcher), root._uiDispatcher);
+                """);
+            if (features.Any(feature => feature.ViewModel is not null))
+                builder.AppendLine("        _cache.Add(typeof(" + UiDispatcherTypeName + "), root._uiDispatcher);");
+            builder.AppendLine("""
                         Resources.Add(endpoint);
                     }
                     public TService Resolve<TService>() where TService : notnull => (TService)Resolve(typeof(TService));

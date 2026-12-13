@@ -103,7 +103,9 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
             ITypeSymbol? payload = payloadSetting?.Value as ITypeSymbol;
             IMethodSymbol? ctor = null;
             var ctors = target.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public).ToArray();
-            if (inputs.Length != 0)
+            bool explicitInputs = attr.ApplicationSyntaxReference?.GetSyntax(token) is AttributeSyntax { ArgumentList: { } list }
+                && list.Arguments.Count(argument => argument.NameEquals is null) > 1;
+            if (inputs.Length != 0 || explicitInputs)
             {
                 if (payload is not null) Error(p, "Inputs 与 PayloadType 不能同时使用。");
                 var matching = ctors.Where(c => c.Parameters.Length == inputProps.Count && c.Parameters.All(param => param.RefKind == RefKind.None) && c.Parameters.Select((param, index) => Convertible(inputProps[index].Type, param.Type)).All(v => v)).ToArray();

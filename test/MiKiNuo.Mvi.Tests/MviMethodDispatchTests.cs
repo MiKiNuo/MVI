@@ -33,6 +33,8 @@ public sealed class MviMethodDispatchTests
     /// <summary>非法签名必须在声明位置报告 MVI0201。</summary>
     [Test]
     [Arguments(MissingMessageHandler, LegalReducer, "private static ValueTask GoAsync")]
+    [Arguments("[MviHandle] private static void Go(object intent) { }", LegalReducer, "Go(object intent)")]
+    [Arguments("public override ValueTask HandleAsync(DemoIntent intent, IIntentContext<DemoState> context, CancellationToken cancellationToken) => default;\n[MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviRouteHandler] private static void Route(DemoIntent.Go intent) {}", LegalReducer, "void Route")]
     [Arguments(TwoMessagesHandler, LegalReducer, "DemoIntent.Stop other")]
     [Arguments(UnknownParameterHandler, LegalReducer, "string extra")]
     [Arguments(ForeignContextHandler, LegalReducer, "IIntentContext<OtherState> context")]
@@ -249,7 +251,7 @@ public sealed class MviMethodDispatchTests
         using MiKiNuo.Mvi.Runtime.MVI.Reducer;
         namespace DiagnosticProbe
         {
-            public sealed record DemoState(int Count = 0) : IMviState { public static DemoState Initial { get; } = new(); }
+            public record DemoState(int Count = 0) : IMviState { public static DemoState Initial { get; } = new(); }
             public sealed record OtherState : IMviState { public static OtherState Initial { get; } = new(); }
             public abstract record DemoIntent : IMviIntent { public sealed record Go : DemoIntent; public sealed record Stop : DemoIntent; }
             public record DemoIntentBase : DemoIntent;

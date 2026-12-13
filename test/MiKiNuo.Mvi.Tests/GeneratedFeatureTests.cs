@@ -223,6 +223,13 @@ public sealed class GeneratedFeatureTests
             """;
         await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
     }
+    /// <summary>显式空输入不能隐式读取密码。</summary>
+    [Test] public async Task EmptyInputsNeverReadDraftsAsync()
+    {
+        string source = FeatureSource.Replace("nameof(Text), nameof(Password)", "new string[0]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
     /// <summary>参数类型必须完全一致，不使用隐式转换。</summary>
     [Test] public async Task ImplicitConversionIsNotAutoMatchedAsync()
     {

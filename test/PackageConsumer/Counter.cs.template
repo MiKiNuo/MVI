@@ -5,8 +5,8 @@ using MiKiNuo.Mvi.Abstractions.MVI.Reducer;
 using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Reducer;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
-#if HAS_BINDING
 using MiKiNuo.Mvi.Abstractions.DI;
+#if HAS_BINDING
 using MiKiNuo.Mvi.Abstractions.MVI.Binding;
 using MiKiNuo.Mvi.Binding.ViewModel;
 using MiKiNuo.Mvi.Binding.Command;
@@ -23,6 +23,9 @@ public sealed record CounterState(int Value) : IMviState
 public sealed record AddIntent(int Amount) : IMviIntent;
 public sealed record Added(int Amount) : IMviMutation<CounterState>;
 
+#if !HAS_BINDING
+[MviComponent]
+#endif
 public sealed partial class CounterHandler : MviIntentHandler<CounterState, AddIntent>
 {
     [MviHandle]
@@ -69,6 +72,8 @@ internal static class Program
         if (composition.ViewModel.State.Value != 3)
             throw new InvalidOperationException("Packaged generated composition failed.");
 #else
+        using PackageProbe.Composition.GeneratedMviContainer container = new();
+        await using var composition = await container.CreateCounterComponentAsync();
         await store.DispatchAsync(new AddIntent(7));
 #endif
         if (store.CurrentState.Value != 7) throw new InvalidOperationException("Packaged pipeline failed.");

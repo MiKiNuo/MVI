@@ -35,9 +35,15 @@ internal static class MviMethodDispatch
         SyntaxReference? owner = type.DeclaringSyntaxReferences.FirstOrDefault(reference => reference.GetSyntax(token) is ClassDeclarationSyntax c && c.BaseList is not null);
         if (owner is not null && (owner.SyntaxTree != context.Node.SyntaxTree || owner.Span != context.Node.Span)) return null;
         string entry = intent ? "HandleAsync" : "Reduce";
-        if (type.GetMembers(entry).OfType<IMethodSymbol>().Any(m => m.IsOverride)) return null;
         var errors = new List<Diagnostic>();
         void Error(ISymbol at, string text) => errors.Add(Diagnostic.Create(Invalid, at.Locations.FirstOrDefault(), text));
+        if (type.GetMembers(entry).OfType<IMethodSymbol>().Any(m => m.IsOverride))
+        {
+            if (!intent) return null;
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(method => method.GetAttributes().Any(IsDirectRoute)))
+                Error(method, "覆写 HandleAsync 时不能同时声明 MviRouteHandler；请使用生成式分发。");
+            return errors.Count == 0 ? null : new Result(type.ToDisplayString() + ".HandleAsync.g.cs", null, errors);
+        }
         if (type.ContainingType is not null || type.Arity != 0 || type.IsAbstract || !type.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(token) is ClassDeclarationSyntax c && c.Modifiers.Any(SyntaxKind.PartialKeyword)))
             Error(type, "生成式 Handler/Reducer 必须为顶层非泛型、非抽象 partial class。");
         string S(ITypeSymbol t) => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -56,7 +62,7 @@ internal static class MviMethodDispatch
             if (named.TypeKind is not (TypeKind.Class or TypeKind.Struct) || named.IsAbstract) return false;
             if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return false;
             Conversion conversion = compilation.ClassifyConversion(named, input);
-            return conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing;
+            return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing);
         }
         var methods = new List<Entry>();
         var groups = new Dictionary<string, int>();
