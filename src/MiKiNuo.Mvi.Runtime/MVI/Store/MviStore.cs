@@ -18,12 +18,11 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     where TState : IMviState where TIntent : IMviIntent
 {
     private readonly object _gate = new();
-    private readonly object _errorGate = new();
+    internal ErrorTarget Target { get; }
     private readonly IMviReducer<TState> _reducer;
     private readonly MviMiddlewarePipeline<TState, TIntent> _pipeline;
     private readonly ReactiveProperty<TState> _states;
     private readonly Observable<TState> _stateStream;
-    private readonly Subject<Exception> _errors = new();
     private readonly Queue<TState> _publications = new();
     private readonly Channel<TIntent> _notifications;
     private readonly CancellationTokenSource _lifetime = new();
@@ -44,15 +43,20 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     /// <param name="middlewares">按顺序执行的中间件。</param>
     /// <param name="notificationCapacity">等待通知数量上限。</param>
     /// <param name="maxConcurrentIntents">实际在途 Handler 数量上限，含网络等待。</param>
+    /// <param name="errorStream">借用的错误流。</param>
+    /// <param name="componentType">所属组件类型。</param>
+    /// <param name="instanceId">组件实例标识。</param>
     public MviStore(TState initialState, IIntentHandler<TIntent, TState> handler, IMviReducer<TState> reducer,
         IReadOnlyList<IMviMiddleware<TState, TIntent>>? middlewares = null,
-        int notificationCapacity = 64, int maxConcurrentIntents = 64)
+        int notificationCapacity = 64, int maxConcurrentIntents = 64,
+        MviErrorStream? errorStream = null, Type? componentType = null, Guid? instanceId = null)
     {
         ArgumentNullException.ThrowIfNull(initialState);
         ArgumentNullException.ThrowIfNull(handler);
         ArgumentNullException.ThrowIfNull(reducer);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(notificationCapacity);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxConcurrentIntents);
+        Target = new(errorStream, componentType, instanceId);
         _current = initialState;
         _reducer = reducer;
         _executionSlots = new(maxConcurrentIntents, maxConcurrentIntents);
@@ -67,7 +71,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         }
         catch
         {
-            _states.Dispose(); _errors.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
+            _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
             throw;
         }
         _notificationWorker = Task.Run(ProcessNotificationsAsync);
@@ -76,8 +80,6 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     public TState CurrentState { get { lock (_gate) return _current; } }
     /// <summary>获取按提交顺序发布且不暴露写入能力的状态流。</summary>
     public Observable<TState> States => _stateStream;
-    /// <summary>获取后台错误流；内容不自动包含 Intent、State 或凭据。</summary>
-    public Observable<Exception> Errors => _errors;
     /// <summary>派发并等待该 Handler 显式等待的完整业务链；容量不足时明确拒绝。</summary>
     /// <param name="intent">已捕获的输入快照。</param>
     /// <param name="cancellationToken">协作式取消标记。</param>
@@ -99,6 +101,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     private async ValueTask<MviExecutionResult> ExecuteAsync(TIntent intent, CancellationToken caller)
     {
         Context? context = null;
+        using var scope = Target.Begin();
         try
         {
             using CancellationTokenSource? linked = caller.CanBeCanceled
@@ -106,7 +109,12 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             CancellationToken token = linked?.Token ?? _lifetime.Token;
             token.ThrowIfCancellationRequested();
             context = new(this);
-            return await _pipeline.InvokeAsync(intent, context, token).ConfigureAwait(false);
+            return await _pipeline.InvokeAsync(intent, context, token, context.Failures).ConfigureAwait(false);
+        }
+        catch (Exception error) when (context is not null)
+        {
+            context.Error = error;
+            throw;
         }
         finally
         {
@@ -116,6 +124,14 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                 if (context is not null) context.Closed = true;
                 _executionSlots.Release();
                 if (--_active == 0 && _stopping) _drained.TrySetResult();
+            }
+            if (context?.Error is { } error)
+            {
+                string source = ReferenceEquals(error, context.ReducerError) ? "Reducer" :
+                    ReferenceEquals(error, context.Failures.Middleware) ? "Middleware" : "Handler";
+                if (Target.Stream is not null) Target.Report(error, source, intent.GetType());
+                if (context.Failures.Secondary is { } secondary)
+                    foreach (Exception cleanup in secondary) Target.Report(cleanup, "Middleware", intent.GetType(), true);
             }
         }
     }
@@ -148,7 +164,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                 try { await ExecuteAsync(intent, default).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { break; }
                 catch (ObjectDisposedException) when (_lifetime.IsCancellationRequested) { break; }
-                catch (Exception exception) { ReportError(exception); }
+                catch (Exception exception) { if (Target.Stream is null) Target.Report(exception, "Handler", intent.GetType()); }
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -163,8 +179,13 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             ObjectDisposedException.ThrowIf(_stopping, this);
             if (context.Closed) throw new InvalidOperationException("Intent 已结束，不能继续使用它的上下文。");
             if (guard is not null && !guard(_current)) return false;
-            TState next = _reducer.Reduce(_current, mutation);
-            ArgumentNullException.ThrowIfNull(next);
+            TState next;
+            try
+            {
+                next = _reducer.Reduce(_current, mutation);
+                ArgumentNullException.ThrowIfNull(next);
+            }
+            catch (Exception error) { context.ReducerError = error; throw; }
             if (EqualityComparer<TState>.Default.Equals(_current, next)) return true;
             _current = next;
             _publications.Enqueue(next);
@@ -189,14 +210,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             catch (Exception exception) { ReportError(exception); }
         }
     }
-    private void ReportError(Exception exception)
-    {
-        lock (_errorGate)
-        {
-            try { _errors.OnNext(exception); }
-            catch { /* 错误观察者故障不能破坏 Store 排空与资源释放。 */ }
-        }
-    }
+    private void ReportError(Exception exception) => Target.Report(exception, "Store");
     /// <summary>停止准入并请求取消；状态已提交的部分不会回滚。</summary>
     public void Stop()
     {
@@ -230,10 +244,13 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         await _notificationWorker.ConfigureAwait(false);
         await _drained.Task.ConfigureAwait(false);
         while (_notifications.Reader.TryRead(out _)) { }
-        _states.Dispose(); _errors.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
+        _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
     }
     private sealed class Context(MviStore<TState, TIntent> owner) : IIntentContext<TState>
     {
+        internal readonly MviMiddlewarePipeline<TState, TIntent>.Failures Failures = new();
+        internal Exception? Error;
+        internal Exception? ReducerError;
         internal bool Closed;
         public TState State { get { lock (owner._gate) { if (Closed) throw new InvalidOperationException("Intent 已结束。"); return owner._current; } } }
         public void Reduce(IMviMutation<TState> mutation) => owner.Commit(this, null, mutation);

@@ -31,8 +31,6 @@ public abstract class MviCommandBase : ICommand, IDisposable
     { _enabled = 1; _predicate = canExecute ?? throw new ArgumentNullException(nameof(canExecute)); _ui = uiDispatcher ?? MviInlineUiDispatcher.Instance; }
     /// <summary>可执行性变化通知。</summary>
     public event EventHandler? CanExecuteChanged;
-    /// <summary>void 平台入口中被观察的同步或异步故障；不包含正常取消。</summary>
-    public event EventHandler<CommandExceptionEventArgs>? UnhandledException;
     /// <summary>判断命令可执行性；调用方应在绑定所属 UI 线程调用。</summary>
     /// <param name="parameter">命令参数。</param>
     /// <returns>是否可执行。</returns>
@@ -61,30 +59,6 @@ public abstract class MviCommandBase : ICommand, IDisposable
             throw;
         }
     }
-    /// <summary>在 UI 上报告平台入口的故障，不在错误报告中保留敏感命令参数。</summary>
-    /// <param name="exception">操作故障。</param>
-    /// <param name="parameter">为了兼容命令契约接收，但不转存参数值。</param>
-    protected void RaiseUnhandledException(Exception exception, object? parameter)
-    {
-        try
-        {
-            _ui.Post(() =>
-            {
-                if (Volatile.Read(ref _disposed) != 0 || UnhandledException is not { } handlers) return;
-                CommandExceptionEventArgs error = new(exception, null);
-                foreach (EventHandler<CommandExceptionEventArgs> handler in handlers.GetInvocationList())
-                {
-                    try { handler(this, error); }
-                    catch (Exception) { }
-                }
-            });
-        }
-        catch (Exception dispatchFailure)
-        {
-            ReportUiFailure(new AggregateException(exception, dispatchFailure));
-        }
-    }
-
     private protected static void ReportUiFailure(Exception exception)
     {
         try { ObservableSystem.GetUnhandledExceptionHandler()(exception); }
@@ -97,7 +71,7 @@ public abstract class MviCommandBase : ICommand, IDisposable
         List<Exception> errors = [];
         try { _subscription?.Dispose(); } catch (Exception exception) { errors.Add(exception); }
         try { OnDispose(); } catch (Exception exception) { errors.Add(exception); }
-        CanExecuteChanged = null; UnhandledException = null;
+        CanExecuteChanged = null;
         GC.SuppressFinalize(this);
         if (errors.Count != 0) throw new AggregateException("命令清理失败。", errors);
     }

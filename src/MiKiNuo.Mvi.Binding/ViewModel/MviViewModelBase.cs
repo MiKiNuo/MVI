@@ -30,7 +30,12 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     /// <param name="store">借用的 Store，不由 ViewModel 释放。</param>
     /// <param name="uiDispatcher">平台 UI 调度器；为 <c>null</c> 时回退到调用线程同步执行的内联调度器，真实 UI 应用必须显式注入平台调度器。</param>
     protected MviViewModelBase(IMviStore<TState, TIntent> store, IMviUiDispatcher? uiDispatcher = null)
-    { Store = store ?? throw new ArgumentNullException(nameof(store)); _state = store.CurrentState; UiDispatcher = uiDispatcher ?? MviInlineUiDispatcher.Instance; }
+    {
+        Store = store ?? throw new ArgumentNullException(nameof(store));
+        if (store is MviStore<TState, TIntent> concrete) Target = concrete.Target;
+        _state = store.CurrentState;
+        UiDispatcher = uiDispatcher ?? MviInlineUiDispatcher.Instance;
+    }
     /// <summary>获取只读业务状态快照；直接使用 State.X 进行 UI 绑定。</summary>
     public TState State => _state;
     /// <summary>获取借用的 Store；业务代码不应在 ViewModel 内处理它。</summary>
@@ -71,7 +76,12 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     /// <param name="command">新建命令。</param>
     /// <returns>原命令。</returns>
     protected TCommand OwnCommand<TCommand>(TCommand command) where TCommand : MviCommandBase
-    { _commands.Add(command); _resources.Add(command); return command; }
+    {
+        if (command is MviAsyncCommand asyncCommand && Target.Stream is not null) asyncCommand.Target = Target;
+        _commands.Add(command);
+        _resources.Add(command);
+        return command;
+    }
     private void QueueProjection(TState state) => UiDispatcher.Post(() =>
     {
         if (Volatile.Read(ref _disposed) != 0) return;
@@ -128,7 +138,7 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     private async Task RestoreAfterDispatchAsync(ValueTask<MviExecutionResult> dispatch, string propertyName, Action<TState> restore)
     {
         try { await dispatch.ConfigureAwait(false); }
-        catch (Exception) { /* 失败已由 DispatchIntentAsync 报告；仍按已提交状态恢复显示。 */ }
+        catch (Exception error) { if (Target.Stream is null) Target.Report(error, "Binding"); }
         RestoreProjection(propertyName, restore);
     }
     private void RestoreProjection(string propertyName, Action<TState> restore) => UiDispatcher.Post(() =>

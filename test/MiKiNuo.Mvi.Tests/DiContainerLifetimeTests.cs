@@ -1,6 +1,9 @@
 using MiKiNuo.Mvi.Abstractions.DI;
 using MiKiNuo.Mvi.Samples.Avalonia.Composition;
 using MiKiNuo.Mvi.Samples.Avalonia.Features.Auth;
+using MiKiNuo.Mvi.Runtime.MVI.Store;
+using MiKiNuo.Mvi.Samples.Avalonia.Features.Login;
+using R3;
 using TUnit.Assertions;
 using TUnit.Core;
 
@@ -11,13 +14,38 @@ namespace MiKiNuo.Mvi.Tests;
 /// </summary>
 public sealed class DiContainerLifetimeTests
 {
+    /// <summary>独立登录实例缺少路由时只向所属应用报告。</summary>
+    [Test] public async Task ApplicationOwnsItsErrorStreamAsync()
+    {
+        using var app = new GeneratedMviContainer();
+        using var other = new GeneratedMviContainer();
+        List<MviError> reports = [];
+        bool ended = false, otherEnded = false;
+        using var subscription = app.Errors.Subscribe(reports.Add, _ => ended = true);
+        using var isolated = other.Errors.Subscribe(reports.Add, _ => otherEnded = true);
+        using var scope = new MiKiNuo.Mvi.Runtime.MVI.Mediator.MviCompositionScope();
+        await using (var login = await app.CreateLoginInstanceAsync(scope.CreateEndpoint(Guid.NewGuid())))
+        {
+            var failure = await TestCheck.ThrowsAsync<Exception>(() => login.ViewModel.GoRegisterCommand.ExecuteAsync(null).AsTask());
+            var report = reports.Single();
+            await Assert.That(report.Exception).IsSameReferenceAs(failure);
+            await Assert.That(report.InstanceId).IsEqualTo(login.Id);
+            await Assert.That(report.ComponentType).IsEqualTo(typeof(LoginViewModel));
+            await Assert.That(report.IntentType).IsEqualTo(typeof(LoginIntent.GoRegister));
+            await Assert.That(report.Source).IsEqualTo("Handler");
+        }
+        await Assert.That(ended).IsFalse();
+        app.Dispose();
+        await Assert.That(ended).IsTrue();
+        await Assert.That(otherEnded).IsFalse();
+    }
     /// <summary>
     /// 验证容器可解析 [DiService] 注册的作用域服务。
     /// </summary>
     [Test]
     public async Task Container_Should_ResolveScopedServiceAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
 
         using var scope = container.CreateScope();
         IAuthService first = scope.Resolve<IAuthService>();
@@ -33,7 +61,7 @@ public sealed class DiContainerLifetimeTests
     [Test]
     public async Task Composition_Should_AssembleAllMemberInstancesAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
 
         AppComposition composition = await container.CreateAppCompositionAsync();
 
@@ -62,7 +90,7 @@ public sealed class DiContainerLifetimeTests
     [Test]
     public async Task InstanceFactory_Should_CreateIndependentInstancesAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
         using MiKiNuo.Mvi.Runtime.MVI.Mediator.MviCompositionScope scope = new();
 
         MiKiNuo.Mvi.Runtime.MVI.Composition.MviFeatureInstance<MiKiNuo.Mvi.Samples.Avalonia.Features.Login.LoginViewModel> first =
@@ -84,7 +112,7 @@ public sealed class DiContainerLifetimeTests
     [Test]
     public async Task Container_Should_ExposeServiceDescriptorsAsync()
     {
-        GeneratedMviContainer container = new();
+        using GeneratedMviContainer container = new();
 
         await Assert.That(
             container.ServiceDescriptors.Any(

@@ -92,6 +92,6 @@ internal static class TestCheck
     }
     /// <summary>创建有默认测试依赖的唯一内核。</summary>
     internal static MviStore<CounterState, CounterIntent> Store(CounterHandler? handler = null,
-        IReadOnlyList<IMviMiddleware<CounterState, CounterIntent>>? middlewares = null, int capacity = 64)
-        => new(CounterState.Initial, handler ?? new(), new CounterReducer(), middlewares, maxConcurrentIntents: capacity);
+        IReadOnlyList<IMviMiddleware<CounterState, CounterIntent>>? middlewares = null, int capacity = 64, MviErrorStream? errorStream = null)
+        => new(CounterState.Initial, handler ?? new(), new CounterReducer(), middlewares, maxConcurrentIntents: capacity, errorStream: errorStream);
 }
