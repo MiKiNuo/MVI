@@ -37,6 +37,7 @@ public sealed class MviMethodDispatchTests
     [Arguments(UnknownParameterHandler, LegalReducer, "string extra")]
     [Arguments(ForeignContextHandler, LegalReducer, "IIntentContext<OtherState> context")]
     [Arguments(DuplicateHandler, LegalReducer, "GoAgain")]
+    [Arguments("[MviHandle(Group = \"Account\")] void Login(DemoIntent.Go intent) {}\n[MviHandle(Group = \"Account\", Concurrency = MviConcurrency.Drop)] void Register(DemoIntent.Stop intent) {}", LegalReducer, "void Register")]
     [Arguments(AsyncVoidHandler, LegalReducer, "async void")]
     [Arguments(GenericResultHandler, LegalReducer, "Task<int>")]
     [Arguments(GenericMethodHandler, LegalReducer, "GoAsync<T>")]

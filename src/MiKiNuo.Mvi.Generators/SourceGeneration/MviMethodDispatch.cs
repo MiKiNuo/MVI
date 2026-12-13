@@ -59,11 +59,21 @@ internal static class MviMethodDispatch
             return conversion.IsIdentity || conversion.IsReference || conversion.IsBoxing;
         }
         var methods = new List<Entry>();
+        var groups = new Dictionary<string, int>();
         var registered = new Dictionary<INamedTypeSymbol, IMethodSymbol>(SymbolEqualityComparer.Default);
         int marked = 0;
         foreach (IMethodSymbol method in type.GetMembers().OfType<IMethodSymbol>())
         {
-            if (!method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == attrName)) continue;
+            var attribute = method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attrName);
+            if (attribute is null) continue;
+            int policy = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Concurrency").Value.Value as int? ?? 0;
+            string? group = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Group").Value.Value as string;
+            if (group is not null)
+            {
+                if (groups.TryGetValue(group, out int previous) && previous != policy)
+                    Error(method, $"并发组“{group}”的 Concurrency 必须一致。");
+                groups[group] = policy;
+            }
             marked++;
             if (method.IsGenericMethod) { Error(method, "处理方法不能声明泛型参数。"); continue; }
             if (method.IsAbstract) { Error(method, "处理方法必须提供实现。"); continue; }
@@ -129,7 +139,7 @@ internal static class MviMethodDispatch
                 if (!method.IsStatic) { Error(method, "Reduce 方法必须为 static。"); valid = false; }
                 if (!SymbolEqualityComparer.Default.Equals(method.ReturnType, state)) { Error(method, "Reduce 方法必须返回所属组件的 State。"); valid = false; }
             }
-            if (valid) methods.Add(new Entry(method, message!, kind, arguments));
+            if (valid) methods.Add(new Entry(method, message!, kind, arguments, policy, group));
         }
         if (marked == 0) Error(type, "没有可用的类型化处理方法。");
         string hint = type.ToDisplayString() + "." + entry + ".g.cs";
@@ -153,7 +163,21 @@ internal static class MviMethodDispatch
                 else b.Append("                return ").Append(call).AppendLine(";");
             }
             b.AppendLine("            default:\n                throw new global::System.ArgumentException(\"未注册的输入类型。\");");
-            b.AppendLine("        }\n    }\n}");
+            b.AppendLine("        }\n    }");
+            if (ordered.Any(item => item.Policy != 0 || item.Group is not null))
+            {
+                const string policyType = "global::MiKiNuo.Mvi.Abstractions.MVI.Intent.MviConcurrency";
+                b.AppendLine("    /// <inheritdoc/>");
+                b.AppendLine($"    public override ({policyType} Policy, string? Group) GetConcurrency({S(input)} intent)");
+                b.AppendLine("    {\n        switch (intent)\n        {");
+                foreach (var item in ordered)
+                {
+                    string literal = item.Group is null ? "null" : SymbolDisplay.FormatLiteral(item.Group, true);
+                    b.AppendLine($"            case {S(item.Input)} _: return (({policyType}){item.Policy}, {literal});");
+                }
+                b.AppendLine("            default: return default;\n        }\n    }");
+            }
+            b.AppendLine("}");
         }
         else
         {
@@ -167,8 +191,15 @@ internal static class MviMethodDispatch
     }
     private static int Depth(INamedTypeSymbol type) { int depth = 0; for (var c = type.BaseType; c is not null; c = c.BaseType) depth++; return depth; }
     private enum ReturnKind { Void, Task, ValueTask }
-    private sealed class Entry(IMethodSymbol method, INamedTypeSymbol input, ReturnKind kind, List<string> arguments)
-    { internal IMethodSymbol Method = method; internal INamedTypeSymbol Input = input; internal ReturnKind Kind = kind; internal List<string> Arguments = arguments; }
+    private sealed class Entry(IMethodSymbol method, INamedTypeSymbol input, ReturnKind kind, List<string> arguments, int policy, string? group)
+    {
+        internal IMethodSymbol Method = method;
+        internal INamedTypeSymbol Input = input;
+        internal ReturnKind Kind = kind;
+        internal List<string> Arguments = arguments;
+        internal int Policy = policy;
+        internal string? Group = group;
+    }
     private sealed class Result(string hint, string? source, List<Diagnostic> diagnostics)
     { internal string Hint = hint; internal string? Source = source; internal List<Diagnostic> Diagnostics = diagnostics; }
 }
