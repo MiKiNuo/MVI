@@ -285,6 +285,17 @@ public sealed class GeneratedFeatureTests
             """;
         await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
     }
+    /// <summary>显式空来源不能回退到同名草稿。</summary>
+    [Test]
+    [Arguments("PayloadType = null")]
+    [Arguments("null")]
+    public async Task NullCommandSourceCannotFallBackToDraftsAsync(string declaration)
+    {
+        string source = FeatureSource.Replace("nameof(Text), nameof(Password)", declaration);
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+
     /// <summary>控件参数不能与属性列表混用。</summary>
     [Test] public async Task InputsAndPayloadCannotMixAsync()
     {

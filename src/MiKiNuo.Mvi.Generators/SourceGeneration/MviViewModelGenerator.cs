@@ -94,7 +94,13 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
                 IPropertySymbol? input = Members(type).OfType<IPropertySymbol>().FirstOrDefault(candidate => candidate.Name == name && candidate.GetMethod is not null && !candidate.IsStatic);
                 if (input is null) Error(p, "找不到可读快照属性：" + name); else inputProps.Add(input);
             }
-            ITypeSymbol? payload = Named(attr, "PayloadType")?.Value as ITypeSymbol;
+            TypedConstant? payloadSetting = Named(attr, "PayloadType");
+            if (payloadSetting is { IsNull: true } || (attr.ConstructorArguments.Length > 1 && attr.ConstructorArguments[1].IsNull))
+            {
+                Error(p, "显式指定的 Inputs 或 PayloadType 不能为 null。");
+                continue;
+            }
+            ITypeSymbol? payload = payloadSetting?.Value as ITypeSymbol;
             IMethodSymbol? ctor = null;
             var ctors = target.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public).ToArray();
             if (inputs.Length != 0)
