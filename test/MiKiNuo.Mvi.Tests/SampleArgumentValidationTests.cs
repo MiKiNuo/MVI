@@ -58,7 +58,7 @@ public sealed class SampleArgumentValidationTests
         HomeHandler handler = new(new NoopMediator());
         await ExpectNullArgumentAsync(() =>
         {
-            handler.OnHomeEntered(null!);
+            handler.AcceptNotification(null!);
             return ValueTask.CompletedTask;
         }, "notification");
     }

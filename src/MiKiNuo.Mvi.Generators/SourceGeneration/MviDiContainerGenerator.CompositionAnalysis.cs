@@ -306,7 +306,18 @@ public sealed partial class MviDiContainerGenerator
                 foreach (AttributeData attribute in method.GetAttributes())
                 {
                     string? attributeName = attribute.AttributeClass?.ToDisplayString();
-                    if (attributeName == RouteHandlerAttributeName
+                    if (MviMethodDispatch.IsDirectRoute(attribute))
+                    {
+                        foreach (var message in method.Parameters.Select(parameter => parameter.Type).OfType<INamedTypeSymbol>())
+                        {
+                            if (MviMethodDispatch.RequestResponse(message) is ITypeSymbol response)
+                                routeHandlers.Add(new RouteHandlerCandidate(message, response, member, "DispatchRequestAsync"));
+                            else if (MviMethodDispatch.IsNotification(message))
+                                subscriptions.Add(new Models.CompositionSubscriptionInfo(
+                                    message.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat), member, "AcceptNotification"));
+                        }
+                    }
+                    else if (attributeName == RouteHandlerAttributeName
                         && attribute.ConstructorArguments.Length == 1
                         && attribute.ConstructorArguments[0].Value is INamedTypeSymbol requestType)
                     {
@@ -622,7 +633,7 @@ public sealed partial class MviDiContainerGenerator
         {
             public RouteHandlerCandidate(
                 INamedTypeSymbol requestType,
-                INamedTypeSymbol responseType,
+                ITypeSymbol responseType,
                 Models.CompositionMemberInfo member,
                 string handlerMethodName)
             {
@@ -634,7 +645,7 @@ public sealed partial class MviDiContainerGenerator
 
             public INamedTypeSymbol RequestType { get; }
 
-            public INamedTypeSymbol ResponseType { get; }
+            public ITypeSymbol ResponseType { get; }
 
             public Models.CompositionMemberInfo Member { get; }
 

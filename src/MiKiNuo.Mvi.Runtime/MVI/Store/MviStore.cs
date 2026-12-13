@@ -99,7 +99,15 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     public ValueTask<MviExecutionResult> DispatchAsync(TIntent intent, CancellationToken cancellationToken = default)
         => DispatchCore(intent, cancellationToken, false);
 
-    private ValueTask<MviExecutionResult> DispatchCore(TIntent intent, CancellationToken cancellationToken, bool reserved)
+    internal async ValueTask<TResponse> RequestAsync<TResponse>(TIntent intent, CancellationToken token)
+    {
+        RequestContext<TResponse> context = new(this);
+        var result = await DispatchCore(intent, token, false, context).ConfigureAwait(false);
+        if (result != MviExecutionResult.Completed) throw new Mediator.MviRequestRejectedException(result);
+        return context.Response;
+    }
+
+    private ValueTask<MviExecutionResult> DispatchCore(TIntent intent, CancellationToken cancellationToken, bool reserved, Context? context = null)
     {
         ArgumentNullException.ThrowIfNull(intent);
         cancellationToken.ThrowIfCancellationRequested();
@@ -112,7 +120,6 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             throw;
         }
         object key = (object?)group ?? intent.GetType();
-        Context context;
         lock (_gate)
         {
             if (reserved) _executionSlots.Release();
@@ -122,7 +129,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             if (queued && _queues[key].Count > _sequentialCapacity) throw new MviCapacityExceededException();
             if (!queued && !_executionSlots.Wait(0, cancellationToken)) throw new MviCapacityExceededException();
             if (policy == MviConcurrency.Drop) _busy.Add(key);
-            context = new(this);
+            context ??= new(this);
             if (policy == MviConcurrency.Sequential)
             {
                 if (!queued) _queues[key] = new();
@@ -314,7 +321,18 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         while (_notifications.Reader.TryRead(out _)) { }
         _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
     }
-    private sealed class Context(MviStore<TState, TIntent> owner) : IIntentContext<TState>
+    internal sealed class RequestContext<TResponse>(MviStore<TState, TIntent> owner) : Context(owner)
+    {
+        private TResponse _response = default!;
+        private bool _answered;
+        internal TResponse Response
+        {
+            get => _answered ? _response : throw new InvalidOperationException("请求处理器未提供响应。");
+            set { _response = value; _answered = true; }
+        }
+    }
+
+    internal class Context(MviStore<TState, TIntent> owner) : IIntentContext<TState>
     {
         internal readonly MviMiddlewarePipeline<TState, TIntent>.Failures Failures = new();
         internal Exception? Error;

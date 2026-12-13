@@ -13,8 +13,9 @@ namespace MiKiNuo.Mvi.Samples.Avalonia.Features.CompositionDemo;
 /// <param name="Name">提交给明细组件的演示名称。</param>
 public sealed record SubmitMedicine(string Name) : IMviRequest<MedicineSelectionResult>;
 /// <summary>明确表示接收完成的返回值。</summary>
-/// <param name="Name">明细组件确认已接收的名称。</param>
-public sealed record MedicineSelectionResult(string Name);
+/// <param name="Added">明细是否已提交。</param>
+/// <param name="Error">拒绝原因或摘要投递提示。</param>
+public sealed record MedicineSelectionResult(bool Added, string? Error);
 /// <summary>本实例独立的检索状态。</summary>
 public sealed record MedicineSearchState : IMviState
 {
@@ -85,8 +86,8 @@ public sealed partial class MedicineSearchHandler(IMviMediator mediator) : MviIn
         {
             MedicineSelectionResult result = await mediator.SendAsync(new SubmitMedicine(intent.Name), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (result.Name != intent.Name) throw new InvalidOperationException("接收结果与选择名称不一致。");
-            success = true;
+            success = result.Added;
+            error = result.Error;
         }
         catch (Exception exception) when (exception is not OperationCanceledException) { error = exception.Message; throw; }
         finally { context.TryReduce(static state => state.IsBusy, new MedicineSearchMutation.Finished(success, error)); }

@@ -15,9 +15,9 @@ public sealed partial class MedicineSearchViewModel : MviViewModelBase<MedicineS
     public partial IMviAsyncCommand ChooseCommand { get; }
 }
 /// <summary>明细绑定模型。</summary>
-public sealed partial class MedicationDetailsViewModel : MviViewModelBase<MedicationDetailsState, MedicationDetailsIntent> { }
+public sealed partial class MedicationDetailsViewModel : MviViewModelBase<MedicationDetailsState, SubmitMedicine> { }
 /// <summary>工作区绑定模型。</summary>
-public sealed partial class PrescriptionWorkspaceViewModel : MviViewModelBase<PrescriptionWorkspaceState, PrescriptionWorkspaceIntent> { }
+public sealed partial class PrescriptionWorkspaceViewModel : MviViewModelBase<PrescriptionWorkspaceState, MedicineAdded> { }
 /// <summary>独立检索组合：相同 Feature 可以由不同宿主装配。</summary>
 [MviComposition(typeof(MedicationDetailsHandler), typeof(MedicineSearchHandler))]
 public sealed partial class MedicineSearchComposition { }

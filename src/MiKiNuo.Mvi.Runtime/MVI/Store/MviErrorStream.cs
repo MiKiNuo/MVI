@@ -70,7 +70,7 @@ internal readonly record struct ErrorTarget(MviErrorStream? Stream, Type? Compon
 
     internal void Report(Exception error, string source, Type? intent = null, bool secondary = false)
     {
-        if (error is OperationCanceledException or MviCapacityExceededException) return;
+        if (error is OperationCanceledException or MviCapacityExceededException or Mediator.MviRequestRejectedException) return;
         if (Stream is null)
         {
             try { ObservableSystem.GetUnhandledExceptionHandler()(error); }

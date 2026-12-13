@@ -21,9 +21,6 @@ public sealed record PrescriptionWorkspaceState(string? LastMedicine = null, lon
     /// <summary>获取初始状态。</summary>
     public static PrescriptionWorkspaceState Initial { get; } = new();
 }
-/// <summary>由明确订阅转换成本地操作。</summary>
-/// <param name="Change">通过范围内订阅收到的版本化明细事实。</param>
-public sealed record PrescriptionWorkspaceIntent(MedicineAdded Change) : IMviIntent;
 /// <summary>更新摘要的内部转换。</summary>
 /// <param name="Change">用于更新父组件摘要的版本化明细事实。</param>
 public sealed record PrescriptionWorkspaceMutation(MedicineAdded Change) : IMviMutation<PrescriptionWorkspaceState>;
@@ -36,17 +33,11 @@ public sealed partial class PrescriptionWorkspaceReducer : MviReducerBase<Prescr
 }
 /// <summary>通过范围内通知接纳本地摘要更新。</summary>
 [MviFeature]
-public sealed partial class PrescriptionWorkspaceHandler : MviIntentHandler<PrescriptionWorkspaceState, PrescriptionWorkspaceIntent>
+public sealed partial class PrescriptionWorkspaceHandler : MviIntentHandler<PrescriptionWorkspaceState, MedicineAdded>
 {
-    [MviHandle]
-    private static void Update(PrescriptionWorkspaceIntent intent, IIntentContext<PrescriptionWorkspaceState> context)
+    [MviRouteHandler]
+    private static void Update(MedicineAdded notification, IIntentContext<PrescriptionWorkspaceState> context)
     {
-        context.Reduce(new PrescriptionWorkspaceMutation(intent.Change));
-    }
-    /// <summary>只承诺接纳，完成状态通过本实例 State 观察。</summary>
-    [MviNotificationAcceptor(typeof(MedicineAdded))]
-    internal void OnMedicineAdded(MedicineAdded notification)
-    {
-        if (!TryAcceptIntent(new PrescriptionWorkspaceIntent(notification))) throw new InvalidOperationException("工作区已关闭或通知队列已满。");
+        context.Reduce(new PrescriptionWorkspaceMutation(notification));
     }
 }

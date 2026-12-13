@@ -35,4 +35,33 @@ public abstract class MviIntentHandler<TState, TIntent>
     /// <param name="intent">本地意图。</param>
     /// <returns>是否接纳。</returns>
     protected bool TryAcceptIntent(TIntent intent) => _sink?.TryPost(intent) == true;
+
+    /// <summary>只等待通知进入组件的有界队列。</summary>
+    /// <param name="notification">已发生的事实。</param>
+    public void AcceptNotification(Abstractions.MVI.Mediator.IMviNotification notification)
+    {
+        ArgumentNullException.ThrowIfNull(notification);
+        if (!TryAcceptIntent((TIntent)notification)) throw new InvalidOperationException("组件已关闭或通知队列已满。");
+    }
+
+    /// <summary>经所属组件的执行管线取得本次请求的响应。</summary>
+    /// <typeparam name="TResponse">请求声明的响应类型。</typeparam>
+    /// <param name="request">本次请求。</param>
+    /// <param name="token">取消标记。</param>
+    /// <returns>处理器返回的业务响应。</returns>
+    public ValueTask<TResponse> DispatchRequestAsync<TResponse>(Abstractions.MVI.Mediator.IMviRequest<TResponse> request, CancellationToken token)
+        => (_sink as Store.MviStore<TState, TIntent> ?? throw new InvalidOperationException("Handler 尚未绑定 Store。"))
+            .RequestAsync<TResponse>((TIntent)request, token);
+
+    /// <summary>将响应写入当前调用独占的上下文。</summary>
+    /// <typeparam name="TResponse">业务响应类型。</typeparam>
+    /// <param name="context">当前调用上下文。</param>
+    /// <param name="response">处理器返回的响应任务。</param>
+    /// <returns>响应写入任务。</returns>
+    protected static async ValueTask ReplyAsync<TResponse>(IIntentContext<TState> context, ValueTask<TResponse> response)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var result = await response.ConfigureAwait(false);
+        if (context is Store.MviStore<TState, TIntent>.RequestContext<TResponse> request) request.Response = result;
+    }
 }
