@@ -7,7 +7,7 @@ public sealed partial class HomeHandler(IMviMediator mediator) : MviIntentHandle
     [MviRouteHandler]
     private static void Show(HomeEnteredNotification intent, IIntentContext<HomeState> context)
     { context.Reduce(new HomeMutation(intent.DisplayName)); }
-    [MviHandle]
+    [MviHandle(Concurrency = MviConcurrency.Drop)]
     private async ValueTask Logout(HomeIntent.Logout intent, IIntentContext<HomeState> context, CancellationToken token)
     { context.Reduce(new HomeMutation(string.Empty)); await mediator.SendAsync(new NavigateToPageRequest(ShellPage.Login), token); }
 }

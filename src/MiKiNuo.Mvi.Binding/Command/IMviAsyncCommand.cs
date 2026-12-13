@@ -10,8 +10,10 @@ namespace MiKiNuo.Mvi.Binding.Command;
 /// <see cref="IMviCommand"/> 已继承 <see cref="System.Windows.Input.ICommand"/>,
 /// <see cref="ExecuteAsync"/> 暴露 MVI 的异步执行契约,平台无关。
 /// </remarks>
-public interface IMviAsyncCommand : IMviCommand
+public interface IMviAsyncCommand : IMviCommand, System.ComponentModel.INotifyPropertyChanged
 {
+    /// <summary>本命令是否仍有未完成的操作。</summary>
+    public bool IsRunning { get; }
     /// <summary>
     /// 异步执行命令。
     /// </summary>

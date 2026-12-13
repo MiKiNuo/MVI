@@ -10,7 +10,9 @@ public abstract class MviIntentHandler<TState, TIntent>
 {
     private IMviIntentSink<TIntent>? _sink;
     /// <inheritdoc/>
-    public virtual (MviConcurrency Policy, string? Group) GetConcurrency(TIntent intent) => default;
+    public virtual (MviConcurrency Policy, string? Group) GetConcurrency(TIntent intent) => GetConcurrency(intent.GetType());
+    /// <inheritdoc/>
+    public virtual (MviConcurrency Policy, string? Group) GetConcurrency(Type intentType) => default;
     /// <summary>由生成器实现类型化方法分派。</summary>
     /// <param name="intent">用户意图。</param>
     /// <param name="context">状态变化上下文。</param>

@@ -13,6 +13,40 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>通过真实登录 ViewModel、Handler 与 Reducer 验证完整业务边界。</summary>
 public sealed class SampleLoginFlowTests
 {
+    /// <summary>接纳通知中重新输入相同密码也属于下一次提交。</summary>
+    [Test] public async Task SamePasswordRetypedDuringAdmissionSurvivesAsync()
+    {
+        ProbeAuthApi api = new();
+        await using var store = new MviStore<LoginState, LoginIntent>(LoginState.Initial, new LoginHandler(api, new ProbeMediator()), new LoginReducer());
+        using LoginViewModel model = new(store) { UserName = "alice", Password = "secret" };
+        model.SubmitCommand.PropertyChanged += (_, _) =>
+        {
+            if (!model.SubmitCommand.IsRunning) return;
+            model.Password = "";
+            model.Password = "secret";
+        };
+        await model.SubmitCommand.ExecuteAsync(null);
+        await Assert.That(model.Password).IsEqualTo("secret");
+        await Assert.That(api.LastCredentials).IsEqualTo("alice:secret");
+    }
+    /// <summary>未接纳的命令不清理敏感输入，也不闪现进度。</summary>
+    [Test] public async Task DirectDispatchBlocksSubmitWithoutProgressAsync()
+    {
+        var release = TestCheck.Signal();
+        ProbeAuthApi api = new() { Login = async _ => { await release.Task; return AuthResult.Success("alice"); } };
+        await using var store = new MviStore<LoginState, LoginIntent>(LoginState.Initial, new LoginHandler(api, new ProbeMediator()), new LoginReducer(), maxConcurrentIntents: 1);
+        using LoginViewModel model = new(store) { UserName = "alice", Password = "secret" };
+        bool notified = false;
+        model.SubmitCommand.PropertyChanged += (_, _) => notified = true;
+        var running = store.DispatchAsync(new LoginIntent.Submit("alice", "first"));
+        try
+        {
+            await Assert.That(await model.SubmitCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.Dropped);
+            await Assert.That(model.Password).IsEqualTo("secret");
+            await Assert.That(notified).IsFalse();
+        }
+        finally { release.SetResult(); await running; }
+    }
     /// <summary>命令先捕获输入再清空密码，服务看到正确的快照。</summary>
     [Test] public async Task GeneratedCommandCapturesBeforeClearingPasswordAsync()
     {
@@ -33,6 +67,7 @@ public sealed class SampleLoginFlowTests
         using LoginViewModel model = new(store) { UserName = "alice", Password = "bad" };
         await Assert.That(await model.SubmitCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.Completed);
         await Assert.That(model.State.ErrorMessage).IsEqualTo("invalid");
+        await Assert.That(model.Password).IsEqualTo("");
         await Assert.That(model.State.IsBusy).IsFalse();
     }
     /// <summary>直接派发也不能绕过 Busy 守卫；等待导航时仍不可重提。</summary>
@@ -47,12 +82,19 @@ public sealed class SampleLoginFlowTests
         try
         {
             model.UserName = "edited"; model.Password = "second";
-            await store.DispatchAsync(new LoginIntent.Submit("edited", "second"));
-            await model.GoRegisterCommand.ExecuteAsync(null);
+            await Assert.That(model.SubmitCommand.IsRunning).IsTrue();
+            await Assert.That(model.GoRegisterCommand.IsRunning).IsFalse();
+            await Assert.That(store.CurrentState.ToString().Contains("first", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(model.GoRegisterCommand.CanExecute(null)).IsFalse();
+            await Assert.That(await store.DispatchAsync(new LoginIntent.Submit("edited", "second"))).IsEqualTo(MviExecutionResult.Dropped);
+            await Assert.That(await model.GoRegisterCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.Dropped);
+            await Assert.That(await model.SubmitCommand.ExecuteAsync(null)).IsEqualTo(MviExecutionResult.Dropped);
+            await Assert.That(model.Password).IsEqualTo("second");
             await Assert.That(api.LoginCalls).IsEqualTo(1);
             await Assert.That(api.LastCredentials).IsEqualTo("alice:first");
         }
         finally { release.TrySetResult(); await first; }
+        await Assert.That(model.GoRegisterCommand.CanExecute(null)).IsTrue();
     }
     /// <summary>即使服务忽略取消并返回成功，也不会继续导航。</summary>
     [Test] public async Task CanceledLateSuccessCannotNavigateAsync()
@@ -62,7 +104,8 @@ public sealed class SampleLoginFlowTests
         ProbeMediator mediator = new();
         await using var store = new MviStore<LoginState, LoginIntent>(LoginState.Initial, new LoginHandler(api, mediator), new LoginReducer());
         using CancellationTokenSource cancellation = new();
-        Task operation = store.DispatchAsync(new LoginIntent.Submit("alice", "secret"), cancellation.Token).AsTask();
+        using LoginViewModel model = new(store) { UserName = "alice", Password = "secret" };
+        Task operation = model.SubmitCommand.ExecuteAsync(null, cancellation.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)); cancellation.Cancel(); release.TrySetResult();
         await TestCheck.ThrowsAsync<OperationCanceledException>(() => operation);
         await Assert.That(mediator.Requests.Count).IsEqualTo(0);

@@ -161,8 +161,10 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
             b.AppendLine("    /// <param name=\"store\">组件 Store。</param>\n    /// <param name=\"uiDispatcher\">UI 调度器。</param>");
             b.Append("    public @").Append(type.Name).Append("(global::MiKiNuo.Mvi.Runtime.MVI.Store.IMviStore<").Append(S(state)).Append(", ").Append(S(intentBase)).Append("> store, global::MiKiNuo.Mvi.Binding.Threading.IMviUiDispatcher? uiDispatcher = null) : base(store, uiDispatcher) { InitializeBindings(); }\n");
         }
+        var tracked = new HashSet<string>(commands.SelectMany(command => command.Clear), StringComparer.Ordinal);
         foreach (Bound p in binds)
         {
+            if (tracked.Contains(p.Property.Name)) b.Append("    private long __version_").Append(p.Property.Name).AppendLine(";");
             string initial = p.Property.Type.SpecialType == SpecialType.System_String ? "string.Empty" : "default!";
             b.Append("    private ").Append(S(p.Property.Type)).Append(" __mvi_").Append(p.Property.Name).Append(" = ").Append(initial).AppendLine(";");
             b.AppendLine("    /// <inheritdoc/>");
@@ -172,7 +174,9 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
                 if (p.Property.SetMethod.DeclaredAccessibility != p.Property.DeclaredAccessibility) b.Append(' ').Append(Access(p.Property.SetMethod.DeclaredAccessibility));
                 if (p.Change is null)
                 {
-                    b.Append(" set { SetProperty(ref __mvi_").Append(p.Property.Name).Append(", value, ").Append(Literal(p.Property.Name)).Append("); }");
+                    b.Append(" set { ");
+                    if (tracked.Contains(p.Property.Name)) b.Append("__version_").Append(p.Property.Name).Append("++; ");
+                    b.Append("SetProperty(ref __mvi_").Append(p.Property.Name).Append(", value, ").Append(Literal(p.Property.Name)).Append("); }");
                 }
                 else
                 {
@@ -195,7 +199,8 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
         foreach (Command c in commands)
         {
             string can = string.IsNullOrWhiteSpace(c.Can) ? "true" : c.Can!.StartsWith("State.", StringComparison.Ordinal) ? "State.@" + c.Can.Substring(6) : "@" + c.Can;
-            b.Append("        __mvi_").Append(c.Property.Name).Append(" = OwnCommand(new global::MiKiNuo.Mvi.Binding.Command.MviAsyncCommand(() => ").Append(can).AppendLine(", (payload, token) =>\n        {");
+            b.Append("        __mvi_").Append(c.Property.Name).Append(" = CreateCommand(typeof(").Append(S(c.Intent)).Append("), () => ").Append(can).AppendLine(", (payload, token, start) =>\n        {");
+            foreach (string clear in c.Clear) b.Append("            var version_").Append(clear).Append(" = __version_").Append(clear).AppendLine(";");
             for (int i = 0; i < c.Inputs.Count; i++) b.Append("            var input").Append(i).Append(" = @").Append(c.Inputs[i].Name).AppendLine(";");
             string args = string.Join(", ", Enumerable.Range(0, c.Inputs.Count).Select(i => "input" + i));
             if (c.Inputs.Count == 0 && c.Payload is not null)
@@ -208,8 +213,14 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
                 args = "(" + S(c.Payload) + ")payload!";
             }
             b.Append("            var intent = new ").Append(S(c.Intent)).Append('(').Append(args).AppendLine(");");
-            foreach (string clear in c.Clear) b.Append("            @").Append(clear).AppendLine(" = string.Empty;");
-            b.AppendLine("            return DispatchAsync(intent, token);\n        }, UiDispatcher));");
+            if (c.Clear.Length == 0) b.AppendLine("            return DispatchCommandAsync(intent, token, start);");
+            else
+            {
+                b.AppendLine("            return DispatchCommandAsync(intent, token, () =>\n            {\n                start();");
+                foreach (string clear in c.Clear) b.Append("                if (__version_").Append(clear).Append(" == version_").Append(clear).Append(") @").Append(clear).AppendLine(" = string.Empty;");
+                b.AppendLine("            });");
+            }
+            b.AppendLine("        });");
         }
         b.AppendLine("    }\n    /// <inheritdoc/>\n    protected override void ApplyStateCore(" + S(state) + " state)\n    {");
         foreach (Bound p in binds.Where(p => !p.Local))

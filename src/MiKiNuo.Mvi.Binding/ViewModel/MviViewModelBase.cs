@@ -112,6 +112,38 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
         _resources.Add(command);
         return command;
     }
+    /// <summary>绑定生成命令与 Store 的防重范围。</summary>
+    protected MviAsyncCommand CreateCommand(Type intentType, Func<bool> canExecute,
+        Func<object?, CancellationToken, Action, ValueTask<MviExecutionResult>> execute)
+    {
+        ArgumentNullException.ThrowIfNull(execute);
+        MviAsyncCommand command = new(canExecute, execute, UiDispatcher);
+        if (Store is MviStore<TState, TIntent> store && store.DropKey(intentType) is { } key)
+        {
+            command.IsBlocked = () => store.IsBusy(key);
+            void Changed(object changed)
+            {
+                if (!Equals(key, changed)) return;
+                try { command.NotifyCanExecuteChanged(); }
+                catch (Exception error) { command.Target.Report(error, "Binding"); }
+            }
+            store.DropChanged += Changed;
+            command.Unsubscribe = () => store.DropChanged -= Changed;
+        }
+        return OwnCommand(command);
+    }
+    /// <summary>生成命令在 Store 确认接纳后启动进度并清理输入。</summary>
+    protected ValueTask<MviExecutionResult> DispatchCommandAsync(TIntent intent, CancellationToken token, Action admitted)
+    {
+        ArgumentNullException.ThrowIfNull(admitted);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (Store is MviStore<TState, TIntent> store) return store.DispatchCore(intent, token, false, admitted);
+        var pending = Store.DispatchAsync(intent, token);
+        if (!pending.IsCompleted) { admitted(); return pending; }
+        var result = pending.GetAwaiter().GetResult();
+        if (result is MviExecutionResult.Completed or MviExecutionResult.ShortCircuited) admitted();
+        return new(result);
+    }
     private void QueueProjection(TState state) => UiDispatcher.Post(() =>
     {
         if (Volatile.Read(ref _disposed) != 0) return;

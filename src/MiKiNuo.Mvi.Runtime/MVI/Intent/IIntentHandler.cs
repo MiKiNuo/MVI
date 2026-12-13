@@ -8,7 +8,9 @@ public interface IIntentHandler<in TIntent, TState>
     where TIntent : IMviIntent where TState : IMviState
 {
     /// <summary>返回意图的调度策略与实例内并发组。</summary>
-    public (MviConcurrency Policy, string? Group) GetConcurrency(TIntent intent) => default;
+    public (MviConcurrency Policy, string? Group) GetConcurrency(TIntent intent) => GetConcurrency(intent.GetType());
+    /// <summary>无需构造输入即可查询命令的并发范围。</summary>
+    public (MviConcurrency Policy, string? Group) GetConcurrency(Type intentType) => default;
 
     /// <summary>处理一次已经准入的业务操作；完成返回后上下文即失效。</summary>
     /// <param name="intent">交互发生时捕获的意图快照。</param>
