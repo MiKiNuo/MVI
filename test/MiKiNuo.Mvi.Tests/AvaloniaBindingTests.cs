@@ -25,12 +25,13 @@ public sealed class AvaloniaBindingTests
     {
         await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessTestApp));
         var root = new SampleCompositionRoot(new MiKiNuo.Mvi.Platforms.Avalonia.Threading.AvaloniaMviUiDispatcher());
+        using var container = root.Container;
         await using var tree = await root.CreateAsync();
         var login = tree.Children.OfType<IMviComponent<LoginViewModel>>().Single().ViewModel;
         bool result = await session.Dispatch(() =>
         {
             AppShellView shell = new();
-            shell.BindComponent(tree, root.Container, root);
+            shell.BindComponent(tree, container, root);
             Window window = new() { Content = shell };
             window.Show();
             try
@@ -38,6 +39,7 @@ public sealed class AvaloniaBindingTests
                 var name = shell.GetLogicalDescendants().OfType<TextBox>().First();
                 name.Text = "tester";
                 window.Content = null;
+                if (MviEvents.GetEnterCommand(name) is not null) return false;
                 window.Content = shell;
                 var controls = shell.GetLogicalDescendants().ToArray();
                 return controls.OfType<LoginView>().Single().DataContext == login

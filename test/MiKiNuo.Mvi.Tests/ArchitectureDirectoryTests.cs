@@ -37,16 +37,16 @@ public sealed class ArchitectureDirectoryTests
         string root = FindRepositoryRoot();
         string sampleRoot = Path.Combine(root, "sample");
 
-        List<string> projectDirectories = Directory
-            .EnumerateDirectories(sampleRoot)
+        List<string> projects = Directory
+            .EnumerateFiles(sampleRoot, "*.csproj", SearchOption.AllDirectories)
             .Select(Path.GetFileName)
             .Where(static name => name is not null)
             .Cast<string>()
             .OrderBy(static name => name, StringComparer.Ordinal)
             .ToList();
 
-        await Assert.That(projectDirectories)
-            .IsEquivalentTo(new[] { "MiKiNuo.Mvi.Samples.Avalonia" });
+        await Assert.That(projects)
+            .IsEquivalentTo(new[] { "MiKiNuo.Mvi.Samples.Avalonia.csproj" });
         await Assert.That(Directory.Exists(Path.Combine(sampleRoot, "MiKiNuo.Mvi.Samples.Avalonia.BuildTime")))
             .IsFalse();
     }

@@ -193,7 +193,7 @@ Middleware 可以观察下游异常，不能把失败改成正常完成或短路
 using var app = new GeneratedMviContainer();
 using var subscription = app.Errors.Subscribe(error =>
     Console.Error.WriteLine($"{error.ComponentType} {error.InstanceId} {error.IntentType} {error.Source} secondary={error.IsSecondary}"));
-await using var composition = await app.CreateAppCompositionAsync();
+await using var composition = await app.CreateAppShellComponentAsync();
 ```
 
 独立使用 Store 或 Command 时，可以手动创建并共享 `MviErrorStream`，也可以省略 `errorStream` 参数。省略时，显式异步调用仍传播原始异常，无人等待的后台异常交给 R3 全局异常处理器兜底。错误流由创建方释放，见 [ADR 0022](docs/adr/0022-standalone-error-stream.md)。
@@ -268,8 +268,9 @@ public sealed class CounterReducer : IMviReducer<CounterState>
 
 ## Feature 组合与平台生命周期
 
-- `[MviFeature]` 标记 Handler；`[MviComposition(typeof(...Handler), ...)]` 声明组合成员。每个 Feature 实例拥有独立 Handler、Reducer、Store 和 ViewModel。
-- 组合根通过生成的异步工厂创建实例，例如 `Container.CreateAppCompositionAsync()`；见 [SampleCompositionRoot](sample/MiKiNuo.Mvi.Samples.Avalonia/Composition/SampleCompositionRoot.cs)。
+- 认证示例在 `AppShellViewModel` 上用 `[MviComponent]` 声明子组件，组合根通过 `Container.CreateAppShellComponentAsync()` 创建实例树，见 [SampleCompositionRoot](sample/MiKiNuo.Mvi.Samples.Avalonia/Composition/SampleCompositionRoot.cs)。
+- `shell.BindComponent(tree, resolver, registry)` 将组件树交给平台绑定。`[MviSlot(typeof(LoginViewModel))]` 展示唯一匹配的直接子组件，不创建模型。注册表只负责创建 View；框架绑定它并在离树时清理，重挂时重用模型。类型缺失或不唯一时绑定失败，不任取一个实例。
+- [Avalonia](sample/MiKiNuo.Mvi.Samples.Avalonia/Features/Shell/AppShellView.cs) 使用内容槽位；[Godot](sample/Godot/AppShellView.cs) 使用节点槽位，向 `GodotMviViewRegistryAdapter` 对应的注册表注册 `LoginView` 场景。场景包含两个 `LineEdit`（`UserName`、`Password`）和一个 `Button`（`Submit`）。两端回车和按钮均绑定 `LoginViewModel.SubmitCommand`，自定义行为通过 `bindings.Add` 登记解绑动作。
 - `MviCompositionScope` 定义通信范围，以实例端点、显式路由和 `IMviMediator` 协调请求。通知接纳成功不等于后续业务完成，不跨范围自动广播。
 - Handler 直接调用 `IMviMediator.SendAsync` 或 `MviMediatorEndpoint.SendAsync` 时，生成器会推导具体请求的消费关系。把发送提取到共享方法，或用接口类型传递请求时，在消费方 Handler 上声明 `[MviConsumesRequest(typeof(NavigateToPageRequest))]`。一个 Handler 可声明多种请求。
 - 生成工厂会把端点交给目标 Feature。关闭目标时，新请求被拒，发送方可及时结束等待。目标的 `DisposeAsync` 会等已接纳的入站 Handler 退出再释放依赖，包括 Handler 的异步 `finally`。路由 Handler 不应等待自身 Feature 的 `DisposeAsync`。
