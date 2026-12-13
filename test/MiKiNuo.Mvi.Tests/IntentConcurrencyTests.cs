@@ -79,6 +79,24 @@ internal sealed partial class OperationModel : MviViewModelBase<CounterState, Op
 /// <summary>由真实生成的 Handler 驱动 Store 调度。</summary>
 public sealed class IntentConcurrencyTests
 {
+    /// <summary>通知在返回时就占用并发组，不能事后丢单。</summary>
+    [Test] public async Task PostsReservePolicyBeforeReturningAsync()
+    {
+        await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer(), sequentialCapacity: 1);
+        var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await Assert.That(store.TryPost(new Operation.Login(gate.Task))).IsTrue();
+            await Assert.That(store.TryPost(new Operation.Register())).IsFalse();
+            await Assert.That(store.TryPost(new Operation.Add(gate.Task))).IsTrue();
+            await Assert.That(store.TryPost(new Operation.Quantity("2"))).IsTrue();
+            await Assert.That(store.TryPost(new Operation.Quantity("3"))).IsFalse();
+            await Assert.That(store.TryPost(new Operation.Search(gate.Task))).IsTrue();
+            await store.DispatchAsync(new Operation.Search(Task.FromResult("new")));
+        }
+        finally { gate.SetResult("1"); }
+        await Assert.That(SpinWait.SpinUntil(() => store.CurrentState.Label == "new12", 5000)).IsTrue();
+    }
     /// <summary>执行名额不足时保留数量，不展示进度。</summary>
     [Test] public async Task NoExecutionSlotPreservesDraftAsync()
     {

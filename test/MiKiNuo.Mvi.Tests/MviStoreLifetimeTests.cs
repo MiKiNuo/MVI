@@ -12,6 +12,25 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>取消、准入、停止与真正排空的契约。</summary>
 public sealed class MviStoreLifetimeTests
 {
+    /// <summary>排空包含错误交付，迟到订阅不补发排队错误。</summary>
+    [Test] public async Task DrainIncludesErrorReportingAsync()
+    {
+        using var stream = new MviErrorStream();
+        using var release = new ManualResetEventSlim();
+        var entered = TestCheck.Signal();
+        using var first = stream.Errors.Subscribe(_ => { entered.TrySetResult(); release.Wait(TimeSpan.FromSeconds(5)); });
+        await using var store = new MviStore<CounterState, CounterIntent>(new(), new CounterHandler((_, _) => throw new InvalidOperationException()), new CounterReducer(), errorStream: stream);
+        store.TryPost(new CounterIntent.Run());
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await TestCheck.ThrowsAsync<InvalidOperationException>(() => store.DispatchAsync(new CounterIntent.Run()).AsTask());
+        bool replayed = false;
+        using var late = stream.Errors.Subscribe(_ => replayed = true);
+        var closing = store.DisposeAsync().AsTask();
+        await Assert.That(closing.IsCompleted).IsFalse();
+        release.Set();
+        await closing;
+        await Assert.That(replayed).IsFalse();
+    }
     /// <summary>取消只取消操作；finally 仍能恢复已接纳的 Busy 状态。</summary>
     [Test] public async Task CallerCancellationAllowsOwnedCleanupMutationAsync()
     {

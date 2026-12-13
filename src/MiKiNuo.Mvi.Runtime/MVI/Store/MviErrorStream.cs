@@ -11,35 +11,44 @@ public sealed record MviError(Exception Exception, Type? ComponentType, Guid? In
 /// <summary>由应用或独立调用方创建和结束的串行错误流。</summary>
 public sealed class MviErrorStream : IDisposable
 {
-    private readonly Subject<MviError> _subject = new();
-    private readonly Queue<MviError> _pending = new();
+    private readonly Subject<(long Sequence, MviError Error)> _subject = new();
+    private readonly Queue<(long Sequence, MviError Error)> _pending = new();
+    private long _sequence;
     private bool _publishing;
     private bool _closed;
 
     /// <summary>只交付订阅期间的新报告。</summary>
-    public Observable<MviError> Errors => _subject.AsObservable();
+    public Observable<MviError> Errors => Observable.Create<MviError>(observer =>
+    {
+        lock (_pending)
+        {
+            long start = _sequence;
+            return _subject.Where(item => item.Sequence > start).Select(item => item.Error).Subscribe(observer);
+        }
+    });
 
     internal void Publish(MviError error)
     {
         lock (_pending)
         {
             if (_closed) return;
-            _pending.Enqueue(error);
+            _pending.Enqueue((++_sequence, error));
             if (_publishing) return;
             _publishing = true;
         }
         while (true)
         {
+            (long Sequence, MviError Error) item;
             lock (_pending)
             {
-                if (!_pending.TryDequeue(out error!))
+                if (!_pending.TryDequeue(out item))
                 {
                     _publishing = false;
                     if (!_closed) return;
                     break;
                 }
             }
-            try { _subject.OnNext(error); }
+            try { _subject.OnNext(item); }
             catch (Exception) { }
         }
         Complete();
