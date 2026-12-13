@@ -60,7 +60,7 @@ internal static class MviBoundarySymbols
             || (space == HandlerNamespace && name is "IMviIntentSink")
             || (space == EventBindingNamespace && (name is "IMviIntentDispatcher"
                 || (name is "MviComponent" && method.Name is "GetIntentDispatcher" or "DispatchCoreAsync" or "DispatchIntentAsync" or "QueueDispatch")))
-            || (space == ViewModelNamespace && name is "MviViewModelBase" && method.Name is "DispatchAsync");
+            || (space == ViewModelNamespace && name is "MviViewModelBase" && method.Name is "DispatchAsync" or "ProposeStateChange");
     }
 
     /// <summary>判断调用是否通过 ViewModel 基类写入 UI 拥有的属性缓冲。</summary>

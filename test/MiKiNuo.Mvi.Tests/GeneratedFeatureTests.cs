@@ -205,6 +205,113 @@ public sealed class GeneratedFeatureTests
         var (_, errors) = GeneratorTestHost.CompileFramework(FeatureSource.Replace("[MviBind] public partial string Text", "[MviBind(nameof(TestState.Text))] public partial string Text"));
         await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
     }
+    /// <summary>省略来源时按同名同类型草稿自动构造，并沿用敏感清理规则。</summary>
+    [Test] public async Task OmittedSourcesDeriveFromSameNamedDraftsAsync()
+    {
+        string source = FeatureSource.Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]") + """
+            public static class InstanceProbe
+            {
+                public static async System.Threading.Tasks.Task<bool> Run()
+                {
+                    var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
+                    await using var composition = await container.CreateTestCompositionAsync();
+                    composition.Test.ViewModel.Text = "alpha";
+                    composition.Test.ViewModel.Password = "captured";
+                    await composition.Test.ViewModel.SubmitCommand.ExecuteAsync(null);
+                    return composition.Test.ViewModel.State.Text == "alpha:captured"
+                        && composition.Test.ViewModel.Password == "";
+                }
+            }
+            """;
+        await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
+    }
+    /// <summary>参数类型必须完全一致，不使用隐式转换。</summary>
+    [Test] public async Task ImplicitConversionIsNotAutoMatchedAsync()
+    {
+        string source = FeatureSource
+            .Replace("public sealed record TestIntent(string Text, string Password) : IMviIntent;", "public sealed record TestIntent(string Text, object Password) : IMviIntent;")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+    /// <summary>参数名区分大小写，不按属性顺序猜测。</summary>
+    [Test] public async Task CaseMismatchIsNotAutoMatchedAsync()
+    {
+        string source = FeatureSource
+            .Replace("public sealed record TestIntent(string Text, string Password) : IMviIntent;", "public sealed record TestIntent(string text, string Password) : IMviIntent;")
+            .Replace("intent.Text + \":\" + intent.Password", "intent.text + \":\" + intent.Password")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+    /// <summary>存在多个完全匹配的公开构造时报错。</summary>
+    [Test] public async Task MultipleMatchingConstructorsAreRejectedAsync()
+    {
+        string source = FeatureSource
+            .Replace("public sealed record TestIntent(string Text, string Password) : IMviIntent;",
+                "public sealed record TestIntent(string Text, string Password) : IMviIntent { public TestIntent(string Password, string Text) : this(Text, Password) { } }")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+    /// <summary>省略来源且没有同名草稿时报错，不回退到控件传参。</summary>
+    [Test] public async Task OmittedSourcesWithoutDraftMatchAreRejectedAsync()
+    {
+        string source = FeatureSource
+            .Replace("public sealed record TestIntent(string Text, string Password) : IMviIntent;", "public sealed record TestIntent(string Keyword, string Password) : IMviIntent;")
+            .Replace("intent.Text + \":\" + intent.Password", "intent.Keyword + \":\" + intent.Password")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+    /// <summary>显式 PayloadType 优先，新增同名草稿不改变控件传入的值。</summary>
+    [Test] public async Task ExplicitPayloadIgnoresSameNamedDraftAsync()
+    {
+        string source = FeatureSource
+            .Replace("public sealed record TestIntent(string Text, string Password) : IMviIntent;", "public sealed record TestIntent(string Text) : IMviIntent;")
+            .Replace("context.Reduce(new TestMutation(intent.Text + \":\" + intent.Password));", "context.Reduce(new TestMutation(intent.Text));")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent), PayloadType = typeof(string))]") + """
+            public static class InstanceProbe
+            {
+                public static async System.Threading.Tasks.Task<bool> Run()
+                {
+                    var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
+                    await using var composition = await container.CreateTestCompositionAsync();
+                    composition.Test.ViewModel.Text = "draft";
+                    await composition.Test.ViewModel.SubmitCommand.ExecuteAsync("clicked");
+                    return composition.Test.ViewModel.State.Text == "clicked" && composition.Test.ViewModel.Text == "draft";
+                }
+            }
+            """;
+        await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
+    }
+    /// <summary>控件参数不能与属性列表混用。</summary>
+    [Test] public async Task InputsAndPayloadCannotMixAsync()
+    {
+        string source = FeatureSource.Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password), PayloadType = typeof(string))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+    /// <summary>状态投影不会被自动匹配，必须显式指定。</summary>
+    [Test] public async Task StateProjectionIsNotAutoMatchedAsync()
+    {
+        string source = FeatureSource
+            .Replace("[MviBind] public partial string Text { get; set; }", "[MviBind(nameof(TestState.Text))] public partial string Text { get; }")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
+    /// <summary>展示计算属性不会被自动匹配，必须显式指定。</summary>
+    [Test] public async Task ComputedPropertyIsNotAutoMatchedAsync()
+    {
+        string source = FeatureSource
+            .Replace("public sealed record TestIntent(string Text, string Password) : IMviIntent;", "public sealed record TestIntent(string Text, string Display) : IMviIntent;")
+            .Replace("intent.Text + \":\" + intent.Password", "intent.Text + \":\" + intent.Display")
+            .Replace("[MviBind(Sensitive = true)] public partial string Password { get; set; }", "[MviBind(Sensitive = true)] public partial string Password { get; set; }\n                public string Display => Password;")
+            .Replace("[MviCommand(typeof(TestIntent), nameof(Text), nameof(Password))]", "[MviCommand(typeof(TestIntent))]");
+        var (_, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0200")).IsTrue();
+    }
     /// <summary>同一 Feature 有两个 Reducer 时必须拒绝而不是按扫描顺序选择。</summary>
     [Test] public async Task AmbiguousReducerIsRejectedAsync()
     {

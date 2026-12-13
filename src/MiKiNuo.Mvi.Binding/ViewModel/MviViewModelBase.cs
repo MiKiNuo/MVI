@@ -114,6 +114,39 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     }
     private void RaisePropertyChanged(string? name)
     { if (Volatile.Read(ref _disposed) == 0) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name)); }
+    /// <summary>可写状态投影请求修改：派发意图后把控件恢复为已提交值，不重复派发。</summary>
+    /// <param name="intent">请求修改的意图。</param>
+    /// <param name="propertyName">需要恢复显示的投影属性名称。</param>
+    /// <param name="restore">按已提交状态恢复该投影属性的动作。</param>
+    protected void ProposeStateChange(TIntent intent, string propertyName, Action<TState> restore)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        ValueTask dispatch = DispatchIntentAsync(intent);
+        if (dispatch.IsCompletedSuccessfully) { RestoreProjection(propertyName, restore); return; }
+        _ = RestoreAfterDispatchAsync(dispatch, propertyName, restore);
+    }
+    private async Task RestoreAfterDispatchAsync(ValueTask dispatch, string propertyName, Action<TState> restore)
+    {
+        try { await dispatch.ConfigureAwait(false); }
+        catch (Exception) { /* 失败已由 DispatchIntentAsync 报告；仍按已提交状态恢复显示。 */ }
+        RestoreProjection(propertyName, restore);
+    }
+    private void RestoreProjection(string propertyName, Action<TState> restore) => UiDispatcher.Post(() =>
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        // 恢复与通知期间抑制控件回声，避免恢复通知引发再次派发。
+        _applying = true;
+        try
+        {
+            restore(_state);
+            string?[] pending = _notifications.ToArray(); _notifications.Clear();
+            // 即使已提交值未变化也通知，让控件放弃被拒绝的编辑。
+            if (!pending.Contains(propertyName)) pending = [.. pending, propertyName];
+            foreach (string? name in pending) RaisePropertyChanged(name);
+            foreach (MviCommandBase command in _commands) command.NotifyCanExecuteChanged();
+        }
+        finally { _applying = false; }
+    });
     /// <summary>生成的命令从唯一的意图入口进入运行时。</summary>
     /// <param name="intent">快照意图。</param>
     /// <param name="cancellationToken">取消标记。</param>

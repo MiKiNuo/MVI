@@ -71,11 +71,11 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
                 source = source ?? p.Name;
                 sourceProperty = Members(state).OfType<IPropertySymbol>().FirstOrDefault(candidate => candidate.Name == source && candidate.GetMethod?.DeclaredAccessibility == Accessibility.Public && !candidate.IsStatic);
                 if (sourceProperty is null || !Convertible(sourceProperty.Type, p.Type)) Error(p, "状态来源不存在、不可读或类型不兼容：" + source);
-                if (p.SetMethod?.DeclaredAccessibility == Accessibility.Public && change is null) Error(p, "可写状态投影必须指定 IntentType；本地输入直接使用 [MviBind]。");
+                if (p.SetMethod is not null && change is null) Error(p, "可写状态投影必须指定 IntentType；本地输入直接使用 [MviBind]。");
             }
             if (change is not null)
             {
-                if (local || p.SetMethod?.DeclaredAccessibility != Accessibility.Public) Error(p, "IntentType 只能用于显式状态来源的可写属性。");
+                if (local || p.SetMethod is null) Error(p, "IntentType 只能用于显式状态来源的可写属性。");
                 if (!Convertible(change, intentBase) || !change.InstanceConstructors.Any(c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.Length == 1 && Convertible(p.Type, c.Parameters[0].Type)))
                     Error(p, "输入 Intent 必须属于当前组件，并有兼容的公开单参数构造函数。");
             }
@@ -110,12 +110,15 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
             }
             else
             {
-                ctor = ctors.FirstOrDefault(c => c.Parameters.Length == 0);
-                if (ctor is null)
+                // 省略来源时只匹配本地输入草稿：参数名区分大小写、类型（含可空注解）完全一致，且只能有一个公开构造函数的全部参数匹配。
+                var drafts = binds.Where(b => b.Local).ToArray();
+                var matching = ctors.Where(c => c.Parameters.All(param => param.RefKind == RefKind.None
+                    && drafts.Any(draft => draft.Property.Name == param.Name && SymbolEqualityComparer.IncludeNullability.Equals(draft.Property.Type, param.Type)))).ToArray();
+                if (matching.Length != 1) Error(p, "省略输入来源时，Intent 必须有唯一公开构造函数，其全部参数与本地输入草稿名称和类型完全一致；控件参数请显式声明 PayloadType。");
+                else
                 {
-                    var matching = ctors.Where(c => c.Parameters.Length == 1 && c.Parameters[0].RefKind == RefKind.None).ToArray();
-                    if (matching.Length != 1) Error(p, "命令需要无参构造、唯一 payload 构造或显式 Inputs。");
-                    else { ctor = matching[0]; payload = ctor.Parameters[0].Type; }
+                    ctor = matching[0];
+                    foreach (IParameterSymbol param in ctor.Parameters) inputProps.Add(drafts.First(draft => draft.Property.Name == param.Name).Property);
                 }
             }
             string? can = Named(attr, "CanExecuteProperty")?.Value as string;
@@ -126,14 +129,15 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
                 IPropertySymbol? condition = Members(ownerType).OfType<IPropertySymbol>().FirstOrDefault(candidate => candidate.Name == name && !candidate.IsStatic && candidate.GetMethod is not null);
                 if (condition is null || condition.Type.SpecialType != SpecialType.System_Boolean) Error(p, "CanExecuteProperty 必须是可读 bool 属性：" + can);
             }
+            var captured = new HashSet<string>(inputProps.Select(input => input.Name), StringComparer.Ordinal);
             var clear = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Bound input in binds.Where(b => b.Sensitive && inputs.Contains(b.Property.Name))) clear.Add(input.Property.Name);
+            foreach (Bound input in binds.Where(b => b.Sensitive && captured.Contains(b.Property.Name))) clear.Add(input.Property.Name);
             TypedConstant? clearSetting = Named(attr, "ClearAfterCapture");
             if (clearSetting.HasValue) foreach (string name in Strings(clearSetting.Value)) clear.Add(name);
             foreach (string name in clear)
             {
                 Bound? input = binds.FirstOrDefault(b => b.Property.Name == name);
-                if (input is null || !input.Local || input.Property.Type.SpecialType != SpecialType.System_String || !inputs.Contains(name))
+                if (input is null || !input.Local || input.Property.Type.SpecialType != SpecialType.System_String || !captured.Contains(name))
                     Error(p, "清理目标必须是已捕获的本地 string 输入：" + name);
             }
             INamedTypeSymbol? concreteCommand = ctx.SemanticModel.Compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Binding.Command.MviAsyncCommand");
@@ -160,11 +164,15 @@ public sealed class MviViewModelGenerator : IIncrementalGenerator
             if (p.Property.SetMethod is not null)
             {
                 if (p.Property.SetMethod.DeclaredAccessibility != p.Property.DeclaredAccessibility) b.Append(' ').Append(Access(p.Property.SetMethod.DeclaredAccessibility));
-                b.Append(" set { if (SetProperty(ref __mvi_").Append(p.Property.Name).Append(", value, ").Append(Literal(p.Property.Name)).Append(")");
-                if (p.Change is not null) b.Append(" && !IsApplyingState");
-                b.Append(") { ");
-                if (p.Change is not null) b.Append("QueueDispatch(new ").Append(S(p.Change)).Append("(value));");
-                b.Append(" } }");
+                if (p.Change is null)
+                {
+                    b.Append(" set { SetProperty(ref __mvi_").Append(p.Property.Name).Append(", value, ").Append(Literal(p.Property.Name)).Append("); }");
+                }
+                else
+                {
+                    // 可写投影只请求修改；派发结束后按已提交状态恢复显示，恢复路径不再派发。
+                    b.Append(" set { if (!IsApplyingState && !global::System.Collections.Generic.EqualityComparer<").Append(S(p.Property.Type)).Append(">.Default.Equals(__mvi_").Append(p.Property.Name).Append(", value)) ProposeStateChange(new ").Append(S(p.Change)).Append("(value), ").Append(Literal(p.Property.Name)).Append(", state => SetProperty(ref __mvi_").Append(p.Property.Name).Append(", state.@").Append(p.Source).Append(", ").Append(Literal(p.Property.Name)).Append(")); }");
+                }
             }
             b.AppendLine(" }");
         }

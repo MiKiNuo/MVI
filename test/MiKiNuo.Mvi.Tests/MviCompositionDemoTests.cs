@@ -62,4 +62,24 @@ public sealed class MviCompositionDemoTests
         await Assert.That(composition.MedicineSearch.ViewModel.State.CompletedSelections).IsEqualTo(1);
         await Assert.That(composition.MedicineSearch.ViewModel.State.IsBusy).IsFalse();
     }
+
+    /// <summary>生成的检索命令读取同名草稿，选择命令只接收控件传入的点击项。</summary>
+    [Test]
+    public async Task GeneratedCommandsSeparateDraftAndControlPayloadAsync()
+    {
+        GeneratedMviContainer container = new();
+        await using MedicineSearchComposition composition = await container.CreateMedicineSearchCompositionAsync();
+        MedicineSearchViewModel model = composition.MedicineSearch.ViewModel;
+
+        model.Text = "甲";
+        await model.SearchCommand.ExecuteAsync(null);
+        await Assert.That(model.State.Results.Length).IsEqualTo(1);
+
+        model.Text = "乙";
+        await model.ChooseCommand.ExecuteAsync("演示药品甲");
+
+        await Assert.That(model.State.CompletedSelections).IsEqualTo(1);
+        await Assert.That(model.State.Results.Length).IsEqualTo(1);
+        await Assert.That(model.Text).IsEqualTo("乙");
+    }
 }

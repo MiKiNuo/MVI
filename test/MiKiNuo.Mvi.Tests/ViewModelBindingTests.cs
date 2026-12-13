@@ -5,6 +5,7 @@ using MiKiNuo.Mvi.Binding.Disposables;
 using MiKiNuo.Mvi.Binding.EventBinding;
 using MiKiNuo.Mvi.Binding.Threading;
 using MiKiNuo.Mvi.Binding.ViewModel;
+using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
 using TUnit.Assertions;
 using TUnit.Core;
@@ -88,6 +89,73 @@ public sealed class ViewModelBindingTests
         await model.RenameCommand.ExecuteAsync(null);
         await Assert.That(store.CurrentState.Label).IsEqualTo("new input");
     }
+    /// <summary>业务拒绝且 Store 未发出新值时，可写投影恢复已提交值且不重复派发。</summary>
+    [Test] public async Task RejectedProjectionRestoresCommittedValueWithoutRedispatchAsync()
+    {
+        RejectingHandler handler = new();
+        await using var store = new MviStore<CounterState, CounterIntent>(CounterState.Initial with { Label = "committed" }, handler, new CounterReducer());
+        QueueUiDispatcher dispatcher = new();
+        using ProjectionViewModel model = new(store, dispatcher);
+        dispatcher.Drain();
+        model.Draft = "draft";
+        model.Label = "rejected";
+        dispatcher.Drain();
+        await Assert.That(model.Label).IsEqualTo("committed");
+        await Assert.That(model.Draft).IsEqualTo("draft");
+        await Assert.That(model.Count).IsEqualTo(0);
+        await Assert.That(handler.Dispatches).IsEqualTo(1);
+    }
+    /// <summary>业务接受时，可写投影显示已提交的新值。</summary>
+    [Test] public async Task AcceptedProjectionShowsCommittedValueAsync()
+    {
+        await using var store = TestCheck.Store();
+        QueueUiDispatcher dispatcher = new();
+        using ProjectionViewModel model = new(store, dispatcher);
+        dispatcher.Drain();
+        model.Label = "accepted";
+        dispatcher.Drain();
+        await Assert.That(model.Label).IsEqualTo("accepted");
+        await Assert.That(model.State.Label).IsEqualTo("accepted");
+    }
+    /// <summary>恢复通知期间控件回写不同值不会再次派发。</summary>
+    [Test] public async Task RestoreNotificationDoesNotRedispatchOnControlEchoAsync()
+    {
+        RejectingHandler handler = new();
+        await using var store = new MviStore<CounterState, CounterIntent>(CounterState.Initial with { Label = "committed" }, handler, new CounterReducer());
+        QueueUiDispatcher dispatcher = new();
+        using ProjectionViewModel model = new(store, dispatcher);
+        dispatcher.Drain();
+        model.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ProjectionViewModel.Label)) model.Label = "echo"; };
+        model.Label = "rejected";
+        dispatcher.Drain();
+        await Assert.That(handler.Dispatches).IsEqualTo(1);
+        await Assert.That(model.Label).IsEqualTo("committed");
+    }
+    /// <summary>只读状态投影不生成 setter，仍不可写。</summary>
+    [Test] public async Task ReadOnlyProjectionHasNoSetterAsync()
+    {
+        await Assert.That(typeof(ProjectionViewModel).GetProperty(nameof(ProjectionViewModel.Count))!.SetMethod).IsNull();
+    }
+}
+/// <summary>拒绝所有修改的处理器，模拟业务拒绝且 Store 不发布新值。</summary>
+internal sealed class RejectingHandler : IIntentHandler<CounterIntent, CounterState>
+{
+    /// <summary>获取收到的意图数量。</summary>
+    public int Dispatches { get; private set; }
+    /// <inheritdoc/>
+    public ValueTask HandleAsync(CounterIntent intent, IIntentContext<CounterState> context, CancellationToken cancellationToken)
+    { Dispatches++; return ValueTask.CompletedTask; }
+}
+/// <summary>包含可写投影、只读投影与本地草稿的真实生成模型。</summary>
+public sealed partial class ProjectionViewModel : MviViewModelBase<CounterState, CounterIntent>
+{
+    /// <summary>获取或设置可写状态投影，只能通过 Intent 请求修改。</summary>
+    [MviBind(nameof(CounterState.Label), IntentType = typeof(CounterIntent.Rename))]
+    public partial string Label { get; set; }
+    /// <summary>获取只读状态投影。</summary>
+    [MviBind] public partial int Count { get; }
+    /// <summary>获取或设置本地输入草稿。</summary>
+    [MviBind] public partial string Draft { get; set; }
 }
 /// <summary>验证生成绑定初始化与失败清理。</summary>
 /// <param name="store">借用的状态存储。</param>

@@ -8,8 +8,8 @@ public sealed partial class LoginViewModel : MviViewModelBase<LoginState, LoginI
     /// <summary>获取或设置密码，仅保存在本地输入缓冲。</summary>
     [MviBind(Sensitive = true)]
     public partial string Password { get; set; }
-    /// <summary>获取提交命令，由生成器捕获输入并构造 Intent。</summary>
-    [MviCommand(typeof(LoginIntent.Submit), nameof(UserName), nameof(Password))]
+    /// <summary>获取提交命令，由生成器按同名草稿捕获输入并构造 Intent。</summary>
+    [MviCommand(typeof(LoginIntent.Submit))]
     public partial IMviAsyncCommand SubmitCommand { get; }
     /// <summary>获取注册账号命令。</summary>
     [MviCommand(typeof(LoginIntent.GoRegister))]
