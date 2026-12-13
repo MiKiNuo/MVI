@@ -42,6 +42,36 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     protected IMviStore<TState, TIntent> Store { get; }
     /// <summary>获取 UI 调度器。</summary>
     public IMviUiDispatcher UiDispatcher { get; }
+    /// <summary>声明一个随当前视图绑定释放的本地行为。</summary>
+    /// <typeparam name="TEffect">接收的结果类型。</typeparam>
+    /// <param name="bindings">本次绑定的资源集合。</param>
+    /// <param name="behavior">在界面线程执行的行为。</param>
+    public void BindEffect<TEffect>(MviDisposableBag bindings, Action<TEffect> behavior)
+    {
+        ArgumentNullException.ThrowIfNull(bindings);
+        ArgumentNullException.ThrowIfNull(behavior);
+        if (Store is not MviStore<TState, TIntent> store) return;
+        int detached = 0;
+        var subscription = store.SubscribeEffects((value, intent) =>
+        {
+            if (value is not TEffect effect) return;
+            try
+            {
+                UiDispatcher.Post(() =>
+                {
+                    if (Volatile.Read(ref detached) != 0 || Volatile.Read(ref _disposed) != 0) return;
+                    try { behavior(effect); }
+                    catch (Exception error) { Target.Report(error, "Binding", intent); }
+                });
+            }
+            catch (Exception error) { Target.Report(error, "Binding", intent); }
+        });
+        bindings.Add(() =>
+        {
+            Interlocked.Exchange(ref detached, 1);
+            subscription.Dispose();
+        });
+    }
     /// <summary>获取当前是否在应用状态，生成的输入 setter 用来抑制回声。</summary>
     protected bool IsApplyingState => _applying;
     /// <summary>属性变更通知；一轮投影先完成所有写入，再发送通知。</summary>

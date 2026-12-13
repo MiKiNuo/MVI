@@ -44,9 +44,11 @@ public sealed partial class MedicationDetailsHandler(MviMediatorEndpoint endpoin
         {
             cancellationToken.ThrowIfCancellationRequested();
             context.Reduce(new MedicationDetailsMutation(intent.Name));
-            MviNotificationReport report = await endpoint.PublishAsync(new MedicineAdded(intent.Name, context.State.Names.Length), cancellationToken).ConfigureAwait(false);
+            MedicineAdded added = new(intent.Name, context.State.Names.Length);
+            MviNotificationReport report = await endpoint.PublishAsync(added, cancellationToken).ConfigureAwait(false);
             if (report.Deliveries.Any(static delivery => delivery.Status != MviNotificationDeliveryStatus.Accepted))
                 throw new InvalidOperationException("明细已更新，但摘要未全部接纳；请重新查询摘要。");
+            context.Emit(added);
         }
         finally { _operations.Release(); }
     }

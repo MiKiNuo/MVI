@@ -23,7 +23,10 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     private readonly MviMiddlewarePipeline<TState, TIntent> _pipeline;
     private readonly ReactiveProperty<TState> _states;
     private readonly Observable<TState> _stateStream;
-    private readonly Queue<TState> _publications = new();
+    private readonly Queue<(TState State, Effect? Signal)> _publications = new();
+    private readonly Subject<Effect> _effects = new();
+    private long _sequence;
+    private sealed record Effect(long Sequence, object Value, Type Intent);
     private readonly Channel<TIntent> _notifications;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -108,7 +111,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                 ? CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token) : null;
             CancellationToken token = linked?.Token ?? _lifetime.Token;
             token.ThrowIfCancellationRequested();
-            context = new(this);
+            context = new(this, intent.GetType());
             return await _pipeline.InvokeAsync(intent, context, token, context.Failures).ConfigureAwait(false);
         }
         catch (Exception error) when (context is not null)
@@ -188,25 +191,40 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             catch (Exception error) { context.ReducerError = error; throw; }
             if (EqualityComparer<TState>.Default.Equals(_current, next)) return true;
             _current = next;
-            _publications.Enqueue(next);
+            _publications.Enqueue((next, null));
             publish = !_publishing;
             _publishing = true;
         }
         if (publish) PublishPending();
         return true;
     }
+    internal IDisposable SubscribeEffects(Action<object, Type> receive)
+    {
+        lock (_gate)
+        {
+            long start = _sequence;
+            return _effects.Subscribe(signal =>
+            {
+                if (signal.Sequence > start) receive(signal.Value, signal.Intent);
+            });
+        }
+    }
     private void PublishPending()
     {
         while (true)
         {
-            TState next;
+            (TState State, Effect? Signal) next;
             lock (_gate)
             {
                 if (_publications.Count == 0) { _publishing = false; return; }
                 next = _publications.Dequeue();
             }
             // 订阅者可以派发新 Intent；队列保证重入时仍按提交顺序发布。
-            try { _states.Value = next; }
+            try
+            {
+                if (next.Signal is { } signal) _effects.OnNext(signal);
+                else _states.Value = next.State;
+            }
             catch (Exception exception) { ReportError(exception); }
         }
     }
@@ -244,9 +262,9 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         await _notificationWorker.ConfigureAwait(false);
         await _drained.Task.ConfigureAwait(false);
         while (_notifications.Reader.TryRead(out _)) { }
-        _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
+        _effects.Dispose(); _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
     }
-    private sealed class Context(MviStore<TState, TIntent> owner) : IIntentContext<TState>
+    private sealed class Context(MviStore<TState, TIntent> owner, Type intentType) : IIntentContext<TState>
     {
         internal readonly MviMiddlewarePipeline<TState, TIntent>.Failures Failures = new();
         internal Exception? Error;
@@ -254,6 +272,19 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         internal bool Closed;
         public TState State { get { lock (owner._gate) { if (Closed) throw new InvalidOperationException("Intent 已结束。"); return owner._current; } } }
         public void Reduce(IMviMutation<TState> mutation) => owner.Commit(this, null, mutation);
+        public void Emit(object effect)
+        {
+            ArgumentNullException.ThrowIfNull(effect);
+            lock (owner._gate)
+            {
+                if (Closed) throw new InvalidOperationException("Intent 已结束。");
+                if (owner._stopping) return;
+                owner._publications.Enqueue((owner._current, new(++owner._sequence, effect, intentType)));
+                if (owner._publishing) return;
+                owner._publishing = true;
+            }
+            owner.PublishPending();
+        }
         public bool TryReduce(Func<TState, bool> guard, IMviMutation<TState> mutation)
         {
             ArgumentNullException.ThrowIfNull(guard);

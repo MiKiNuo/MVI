@@ -12,6 +12,36 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>通过真实平台源码和轻量引擎边界替身验证绑定及调度行为，不替代原生引擎集成测试。</summary>
 public sealed class GodotLifecycleRegressionTests
 {
+    /// <summary>换绑与离树丢弃旧信号，重挂后只交付一次。</summary>
+    [Test]
+    public void EffectsOnlyReachMountedInstance()
+    {
+        RunScenario("""
+            static MviStore<CounterState, CounterIntent> Create() => new(CounterState.Initial,
+                new CounterHandler((context, _) =>
+                {
+                    context.Reduce(new CounterMutation.Increment());
+                    context.Emit(context.State.Count);
+                    return ValueTask.CompletedTask;
+                }), new CounterReducer());
+            using var first = Create();
+            using var second = Create();
+            using var original = new CounterViewModel(first);
+            using var current = new CounterViewModel(second);
+            var view = new EffectView();
+            view.Bind(original, new UnusedResolver());
+            view.Attach();
+            first.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
+            view.Bind(current, new UnusedResolver());
+            first.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
+            view.Detach();
+            second.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
+            view.Attach();
+            Require(current.State.Count == 1 && view.Results.SequenceEqual(new[] { 1 }), "重挂只恢复状态");
+            second.DispatchAsync(new CounterIntent.Run()).GetAwaiter().GetResult();
+            Require(view.Results.SequenceEqual(new[] { 1, 2 }), "每次结果只交付一次");
+            """);
+    }
     /// <summary>离树期间换绑不响应输入，重挂后按钮与回车各提交一次。</summary>
     [Test]
     public void SubmitOnlyUsesMountedBinding()
@@ -195,7 +225,8 @@ public sealed class GodotLifecycleRegressionTests
                 Path.GetFileName(path).StartsWith("System.", StringComparison.Ordinal) ||
                 Path.GetFileName(path) is "mscorlib.dll" or "netstandard.dll")
             .Concat([typeof(DiServiceAttribute).Assembly.Location, typeof(MviDisposableBag).Assembly.Location,
-                typeof(IMviResolver).Assembly.Location]);
+                typeof(IMviResolver).Assembly.Location, typeof(CounterViewModel).Assembly.Location,
+                typeof(R3.Unit).Assembly.Location]);
         CSharpCompilation compilation = CSharpCompilation.Create(
             "GodotBoundary_" + Guid.NewGuid().ToString("N"), trees,
             references.Distinct().Select(path => MetadataReference.CreateFromFile(path)),
@@ -222,6 +253,8 @@ public sealed class GodotLifecycleRegressionTests
         global using System.Linq;
         global using System.Threading;
         global using System.Threading.Tasks;
+        global using MiKiNuo.Mvi.Tests;
+        global using MiKiNuo.Mvi.Runtime.MVI.Store;
         using MiKiNuo.Mvi.Binding.Command;
         using MiKiNuo.Mvi.Binding.Disposables;
         using MiKiNuo.Mvi.Platforms.Godot.Binding;
@@ -302,6 +335,13 @@ public sealed class GodotLifecycleRegressionTests
             }
         }
         /// <summary>按钮绑定视图。</summary>
+        public sealed class EffectView : GodotMviControlView<CounterViewModel>
+        {
+            public List<int> Results { get; } = new();
+            protected override void OnBind(CounterViewModel viewModel, MviDisposableBag bindings)
+                => viewModel.BindEffect<int>(bindings, Results.Add);
+        }
+
         public sealed class ButtonView : GodotMviControlView<ProbeCommand>
         {
             /// <summary>目标按钮。</summary>
