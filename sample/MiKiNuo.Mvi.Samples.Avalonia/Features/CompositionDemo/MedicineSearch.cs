@@ -11,7 +11,8 @@ using MiKiNuo.Mvi.Runtime.MVI.Reducer;
 namespace MiKiNuo.Mvi.Samples.Avalonia.Features.CompositionDemo;
 /// <summary>按通信契约提交演示名称，不涉及医疗规则。</summary>
 /// <param name="Name">提交给明细组件的演示名称。</param>
-public sealed record SubmitMedicine(string Name) : IMviRequest<MedicineSelectionResult>;
+/// <param name="Quantity">提交时的数量快照。</param>
+public sealed record SubmitMedicine(string Name, int Quantity = 1) : IMviRequest<MedicineSelectionResult>;
 /// <summary>明确表示接收完成的返回值。</summary>
 /// <param name="Added">明细是否已提交。</param>
 /// <param name="Error">拒绝原因或摘要投递提示。</param>
@@ -38,7 +39,14 @@ public abstract record MedicineSearchIntent : IMviIntent
     public sealed record Search(string Text) : MedicineSearchIntent;
     /// <summary>提交选中项。</summary>
     /// <param name="Name">用户选中并请求提交的名称。</param>
-    public sealed record Choose(string Name) : MedicineSearchIntent;
+    /// <param name="Quantity">本次选择数量。</param>
+    /// <param name="Target">多明细时的目标实例。</param>
+    public sealed record Choose(string Name, int Quantity, Guid? Target = null) : MedicineSearchIntent
+    {
+        /// <summary>单击默认添加一份。</summary>
+        /// <param name="name">选中名称。</param>
+        public Choose(string name) : this(name, 1) { }
+    }
 }
 /// <summary>内部状态转换，不作为用户意图暴露。</summary>
 public abstract record MedicineSearchMutation : IMviMutation<MedicineSearchState>
@@ -75,15 +83,19 @@ public sealed partial class MedicineSearchHandler(IMviMediator mediator) : MviIn
     {
         context.Reduce(new MedicineSearchMutation.Results([.. Catalog.Where(name => name.Contains(intent.Text, StringComparison.Ordinal))]));
     }
-    [MviHandle]
+    [MviHandle(Concurrency = MviConcurrency.Sequential)]
     private async ValueTask ChooseAsync(MedicineSearchIntent.Choose intent, IIntentContext<MedicineSearchState> context, CancellationToken cancellationToken)
     {
-        if (!context.TryReduce(state => !state.IsBusy && state.Results.Contains(intent.Name), new MedicineSearchMutation.Started())) return;
+        if (!Catalog.Contains(intent.Name)) return;
+        context.Reduce(new MedicineSearchMutation.Started());
         bool success = false;
         string? error = null;
         try
         {
-            MedicineSelectionResult result = await mediator.SendAsync(new SubmitMedicine(intent.Name), cancellationToken).ConfigureAwait(false);
+            SubmitMedicine request = new(intent.Name, intent.Quantity);
+            MedicineSelectionResult result = intent.Target is Guid target
+                ? await mediator.SendToAsync(target, request, cancellationToken).ConfigureAwait(false)
+                : await mediator.SendAsync(request, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             success = result.Added;
             error = result.Error;

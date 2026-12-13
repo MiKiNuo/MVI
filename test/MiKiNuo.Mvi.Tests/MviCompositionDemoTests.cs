@@ -34,8 +34,43 @@ public sealed class MviCompositionDemoTests
         await Assert.That((await source.SendAsync(new SubmitMedicine("甲"))).Added).IsFalse();
         await Assert.That((await source.SendAsync(new SubmitMedicine("乙"))).Added).IsTrue();
         await Assert.That(facts.Count).IsEqualTo(2);
-        await Assert.That(facts[0]).IsEqualTo(new MedicineAdded("甲", 1));
-        await Assert.That(facts[1]).IsEqualTo(new MedicineAdded("乙", 2));
+        await Assert.That(facts[0]).IsEqualTo(new MedicineAdded("甲", 1, details.InstanceId));
+        await Assert.That(facts[1]).IsEqualTo(new MedicineAdded("乙", 2, details.InstanceId));
+        await using var summary = new MviStore<PrescriptionWorkspaceState, MedicineAdded>(new(), new PrescriptionWorkspaceHandler(), new PrescriptionWorkspaceReducer());
+        await summary.DispatchAsync(facts[1]);
+        await summary.DispatchAsync(new MedicineAdded("丙", 1, Guid.NewGuid()));
+        await summary.DispatchAsync(facts[0]);
+        await Assert.That(summary.CurrentState.LastMedicine).IsEqualTo("丙");
+    }
+
+    /// <summary>两次点击分别携带目标和数量，第二次必须排队。</summary>
+    [Test] public async Task QueueSelectionsAcrossTargetsAsync()
+    {
+        using MviCompositionScope scope = new();
+        using var source = scope.CreateEndpoint(Guid.NewGuid());
+        using var first = scope.CreateEndpoint(Guid.NewGuid());
+        using var second = scope.CreateEndpoint(Guid.NewGuid());
+        var gate = TestCheck.Signal();
+        List<int> quantities = [];
+        scope.Register<SubmitMedicine, MedicineSelectionResult>(first.InstanceId, async (request, token) =>
+        {
+            await gate.Task.WaitAsync(token);
+            quantities.Add(request.Quantity);
+            return new(true, null);
+        });
+        scope.Register<SubmitMedicine, MedicineSelectionResult>(second.InstanceId, (request, _) =>
+        {
+            quantities.Add(request.Quantity);
+            return ValueTask.FromResult(new MedicineSelectionResult(true, null));
+        });
+        await using var search = new MviStore<MedicineSearchState, MedicineSearchIntent>(new(), new MedicineSearchHandler(source), new MedicineSearchReducer());
+        await search.DispatchAsync(new MedicineSearchIntent.Search(""));
+        var one = search.DispatchAsync(new MedicineSearchIntent.Choose("演示药品甲", 2, first.InstanceId));
+        var two = search.DispatchAsync(new MedicineSearchIntent.Choose("演示药品乙", 5, second.InstanceId));
+        gate.SetResult();
+        await one;
+        await two;
+        await Assert.That(string.Join(",", quantities)).IsEqualTo("2,5");
     }
 
     /// <summary>明细提交不等待摘要执行，摘要失败独立报告。</summary>

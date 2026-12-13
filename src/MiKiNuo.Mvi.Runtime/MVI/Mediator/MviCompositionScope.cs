@@ -67,7 +67,9 @@ public sealed class MviCompositionScope : IDisposable
         {
             GetMember(source);
             GetMember(target);
-            _bindings.Add((source, typeof(TRequest)), target);
+            var key = (source, typeof(TRequest));
+            if (_bindings.TryGetValue(key, out Guid previous) && !_members.ContainsKey(previous)) _bindings[key] = target;
+            else _bindings.Add(key, target);
         }
     }
 
@@ -260,7 +262,7 @@ public sealed class MviCompositionScope : IDisposable
                 if (!_members.Remove(id, out MviMediatorEndpoint? endpoint)) return;
                 endpoint.Owner = null;
                 lifetime = endpoint.Lifetime;
-                foreach ((Guid Source, Type Request) key in _bindings.Where(pair => pair.Key.Source == id || pair.Value == id).Select(pair => pair.Key).ToArray()) _bindings.Remove(key);
+                foreach (var key in _bindings.Keys.Where(key => key.Source == id).ToArray()) _bindings.Remove(key);
                 foreach ((Guid Target, Type Request) key in _routes.Keys.Where(key => key.Target == id).ToArray()) _routes.Remove(key);
                 foreach (Subscription subscription in _subscriptions.Where(subscription => subscription.Target == id).ToArray())
                     Unsubscribe(subscription);

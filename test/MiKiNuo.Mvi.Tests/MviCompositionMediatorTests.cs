@@ -146,6 +146,10 @@ public sealed class MviCompositionMediatorTests
         scope.Register<Query, string>(second.InstanceId, (_, _) => ValueTask.FromResult("二"));
         scope.Bind<Query>(source.InstanceId, second.InstanceId);
         await Assert.That(await source.SendAsync(new Query())).IsEqualTo("二");
+        second.Dispose();
+        await TestCheck.ThrowsAsync<MviMediatorRouteNotFoundException>(() => source.SendAsync(new Query()).AsTask());
+        scope.Bind<Query>(source.InstanceId, first.InstanceId);
+        await Assert.That(await source.SendAsync(new Query())).IsEqualTo("一");
     }
 
     /// <summary>关闭目标会结束忽略取消的处理器等待。</summary>
