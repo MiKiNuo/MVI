@@ -3,6 +3,7 @@ using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using MiKiNuo.Mvi.Abstractions.MVI.Mutation;
 using MiKiNuo.Mvi.Abstractions.MVI.State;
 using MiKiNuo.Mvi.Runtime.MVI.Reducer;
+using MiKiNuo.Mvi.Runtime.MVI.Intent;
 using MiKiNuo.Mvi.Runtime.MVI.Store;
 using MiKiNuo.Mvi.Runtime.MVI.Middleware;
 using R3;
@@ -12,6 +13,31 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>中间件围绕真实 Handler 执行且禁止重复 nextStep。</summary>
 public sealed class MiddlewarePipelineTests
 {
+    /// <summary>中间件收尾前，处理器已不能提交状态或发送界面信号。</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task HandlerContextExpiresBeforeMiddlewareCleanupAsync(bool asynchronous)
+    {
+        IIntentContext<CounterState>? captured = null;
+        var gate = TestCheck.Signal();
+        await using var store = TestCheck.Store(new((context, _) =>
+        {
+            captured = context;
+            return asynchronous ? new ValueTask(gate.Task) : ValueTask.CompletedTask;
+        }), [new Middleware(async next =>
+        {
+            await next();
+            var mutation = new CounterMutation.Increment();
+            await Assert.That(captured!.TryReduce(_ => true, mutation)).IsFalse();
+            await TestCheck.ThrowsAsync<InvalidOperationException>(() => { captured.Reduce(mutation); return Task.CompletedTask; });
+            await TestCheck.ThrowsAsync<InvalidOperationException>(() => { captured.Emit("late"); return Task.CompletedTask; });
+        })]);
+        var dispatch = store.DispatchAsync(new CounterIntent.Run());
+        gate.SetResult();
+        await dispatch;
+    }
+
     /// <summary>审计清理失败不会覆盖业务异常。</summary>
     [Test] public async Task CleanupFailureIsSecondaryAsync()
     {
@@ -288,7 +314,7 @@ public sealed class MiddlewarePipelineTests
     private sealed class ReadOnlyContext : IMviMiddlewareContext<CounterState>
     {
         /// <inheritdoc/>
-        public CounterState State => throw new InvalidOperationException();
+        public CounterState State => CounterState.Initial;
     }
     private sealed class Probe : IMviMiddleware<CounterState, CounterIntent>
     {
@@ -313,6 +339,7 @@ public sealed class MiddlewarePipelineTests
         {
             _calls.Add(_name + "+");
             await nextStep();
+            _ = context.State;
             _calls.Add(_name + "-");
         }
     }

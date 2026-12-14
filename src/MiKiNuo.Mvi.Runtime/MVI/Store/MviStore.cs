@@ -179,7 +179,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
             if (context.Turn is { } turn) await turn.Value.Task.WaitAsync(token).ConfigureAwait(false);
             if (context.Waiting) lock (_gate) _waiting--;
             token.ThrowIfCancellationRequested();
-            return await _pipeline.InvokeAsync(intent, context, token, context.Failures).ConfigureAwait(false);
+            return await _pipeline.InvokeAsync(intent, context, token).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -190,8 +190,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         {
             lock (_gate)
             {
-                // 与 Reduce 使用同一把锁，封住处理结束后偷用上下文的竞态。
-                context.Closed = true;
+                context.DispatchClosed = true;
                 if (context.Source is not null && context.Replacement is null) _latest.Remove(key);
                 if (policy == MviConcurrency.Drop) _busy.Remove(key);
                 if (context.Turn is { } node)
@@ -224,7 +223,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                     foreach (Exception cleanup in secondary) Target.Report(cleanup, "Middleware", intent.GetType(), true);
             }
             lock (_gate) FinishOperation();
-            if (context.Replacement is not null) throw new OperationCanceledException();
+            if (context.Replacement is not null && context.Error is null) throw new OperationCanceledException();
         }
     }
 
@@ -252,10 +251,10 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         bool publish;
         lock (_gate)
         {
-            if (guard is not null && (_stopping || context.Closed || context.Replacement is not null)) return false;
+            if (guard is not null && (_stopping || context.HandlerClosed || context.Replacement is not null)) return false;
+            if (context.HandlerClosed) throw new InvalidOperationException("Handler 已结束，不能继续使用它的上下文。");
             if (context.Replacement is not null) throw new OperationCanceledException();
             ObjectDisposedException.ThrowIf(_stopping, this);
-            if (context.Closed) throw new InvalidOperationException("Intent 已结束，不能继续使用它的上下文。");
             if (guard is not null && !guard(_current)) return false;
             TState next;
             try
@@ -352,21 +351,39 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         internal readonly MviMiddlewarePipeline<TState, TIntent>.Failures Failures = new();
         internal Exception? Error;
         internal Exception? ReducerError;
-        internal bool Closed;
+        internal bool DispatchClosed;
+        private Task? _handlerCompletion;
+        // 直接检查任务终态，避免等待管线续体调度期间仍可写入。
+        internal bool HandlerClosed => _handlerCompletion?.IsCompleted == true;
+        internal void TrackHandler(Task completion)
+        {
+            lock (owner._gate) _handlerCompletion = completion;
+        }
+        internal TState MiddlewareState
+        {
+            get
+            {
+                lock (owner._gate)
+                {
+                    if (DispatchClosed) throw new InvalidOperationException("派发已结束。");
+                    return owner._current;
+                }
+            }
+        }
         internal CancellationTokenSource? Source;
         internal Task? Replacement;
         internal bool Notification;
         internal bool Waiting;
         internal Task? Slot;
         internal LinkedListNode<TaskCompletionSource>? Turn;
-        public TState State { get { lock (owner._gate) { if (Closed) throw new InvalidOperationException("Intent 已结束。"); return owner._current; } } }
+        public TState State { get { lock (owner._gate) { if (HandlerClosed) throw new InvalidOperationException("Handler 已结束。"); return owner._current; } } }
         public void Reduce(IMviMutation<TState> mutation) => owner.Commit(this, null, mutation);
         public void Emit(object effect)
         {
             ArgumentNullException.ThrowIfNull(effect);
             lock (owner._gate)
             {
-                if (Closed) throw new InvalidOperationException("Intent 已结束。");
+                if (HandlerClosed) throw new InvalidOperationException("Handler 已结束。");
                 if (owner._stopping || Replacement is not null) return;
                 owner._publications.Enqueue((owner._current, new(++owner._sequence, effect, intentType)));
                 if (owner._publishing) return;

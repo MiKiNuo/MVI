@@ -209,6 +209,24 @@ public sealed class IntentConcurrencyTests
         await Assert.That(store.CurrentState.Label).IsEqualTo("ABC");
     }
 
+    /// <summary>被替换的检索晚到失败时，调用方和错误流得到同一主异常。</summary>
+    [Test] public async Task LatestPreservesLateFailureAsync()
+    {
+        using var errors = new MviErrorStream();
+        List<MviError> reports = [];
+        using var subscription = errors.Errors.Subscribe(reports.Add);
+        await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer(), errorStream: errors);
+        var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var old = store.DispatchAsync(new Operation.Search(gate.Task)).AsTask();
+        var failure = new FormatException("late failure");
+        try { await store.DispatchAsync(new Operation.Search(Task.FromResult("new"))); }
+        finally { gate.SetException(failure); }
+        var actual = await TestCheck.ThrowsAsync<FormatException>(() => old);
+        await Assert.That(actual).IsSameReferenceAs(failure);
+        await Assert.That(reports.Single().Exception).IsSameReferenceAs(failure);
+        await Assert.That(store.CurrentState.Label).IsEqualTo("new");
+    }
+
     /// <summary>晚到的旧结果不能提交。</summary>
     [Test] public async Task LatestRejectsStaleCommitAsync()
     {

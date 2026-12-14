@@ -14,6 +14,24 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>测试 UI 调度所有权与声明式输入。</summary>
 public sealed class ViewModelBindingTests
 {
+    /// <summary>旧拒绝已排到 UI 队列时，新编辑仍有优先权。</summary>
+    [Test] public async Task OlderRejectionCannotRestoreNewEditAsync()
+    {
+        await using var store = TestCheck.Store();
+        var ui = new QueueUiDispatcher();
+        var delayed = new DelayedStore(store);
+        delayed.Result.SetResult(MviExecutionResult.Dropped);
+        using var model = new ProjectionViewModel(delayed, ui);
+        ui.Drain();
+        int changes = 0;
+        model.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(model.Label)) changes++; };
+        model.Label = "first";
+        model.Label = "second";
+        ui.Drain();
+        await Assert.That(changes).IsEqualTo(1);
+        await Assert.That(model.Label).IsEqualTo(store.CurrentState.Label);
+    }
+
     /// <summary>在途编辑可以改回原值，自定义存储拒绝时保留输入。</summary>
     [Test] public async Task PendingEditAndDelayedDropAsync()
     {

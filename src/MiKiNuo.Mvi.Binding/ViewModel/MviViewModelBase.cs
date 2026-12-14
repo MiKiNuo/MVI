@@ -21,6 +21,8 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     private readonly MviDisposableBag _resources = new();
     private readonly List<MviCommandBase> _commands = [];
     private readonly List<string?> _notifications = [];
+    private Dictionary<string, long>? _pendingEdits;
+    private long _editVersion;
     private int _disposed;
     private bool _initialized;
     private bool _bindingsReady;
@@ -200,19 +202,29 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     protected void ProposeStateChange(TIntent intent, string propertyName, Action<TState> restore)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        ValueTask<MviExecutionResult> dispatch = DispatchIntentAsync(intent);
-        if (dispatch.IsCompletedSuccessfully) { RestoreProjection(propertyName, restore); return; }
-        _ = RestoreAfterDispatchAsync(dispatch, propertyName, restore);
+        long version = ++_editVersion;
+        (_pendingEdits ??= [])[propertyName] = version;
+        var dispatch = DispatchIntentAsync(intent);
+        if (dispatch.IsCompletedSuccessfully)
+        {
+            dispatch.GetAwaiter().GetResult();
+            RestoreProjection(propertyName, version, restore);
+            return;
+        }
+        _ = RestoreAfterDispatchAsync(dispatch, propertyName, version, restore);
     }
-    private async Task RestoreAfterDispatchAsync(ValueTask<MviExecutionResult> dispatch, string propertyName, Action<TState> restore)
+    private async Task RestoreAfterDispatchAsync(ValueTask<MviExecutionResult> dispatch, string propertyName, long version, Action<TState> restore)
     {
         try { await dispatch.ConfigureAwait(false); }
         catch (Exception error) { if (Target.Stream is null) Target.Report(error, "Binding"); }
-        RestoreProjection(propertyName, restore);
+        RestoreProjection(propertyName, version, restore);
     }
-    private void RestoreProjection(string propertyName, Action<TState> restore) => UiDispatcher.Post(() =>
+    private void RestoreProjection(string propertyName, long version, Action<TState> restore) => UiDispatcher.Post(() =>
     {
         if (Volatile.Read(ref _disposed) != 0) return;
+        // 回执排进 UI 队列后，用户仍可能再次编辑同一属性。
+        if (!_pendingEdits!.TryGetValue(propertyName, out long current) || current != version) return;
+        _pendingEdits.Remove(propertyName);
         // 恢复与通知期间抑制控件回声，避免恢复通知引发再次派发。
         _applying = true;
         try

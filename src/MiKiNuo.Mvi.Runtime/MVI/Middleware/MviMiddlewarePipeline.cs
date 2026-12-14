@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using MiKiNuo.Mvi.Abstractions.MVI.Intent;
 using MiKiNuo.Mvi.Abstractions.MVI.State;
 using MiKiNuo.Mvi.Runtime.MVI.Intent;
+using MiKiNuo.Mvi.Runtime.MVI.Store;
 namespace MiKiNuo.Mvi.Runtime.MVI.Middleware;
 /// <summary>冻结中间件次序，并对每次派发提供独立的逐层 nextStep 生命周期防护。</summary>
 /// <typeparam name="TState">组件状态。</typeparam>
@@ -17,15 +18,15 @@ internal sealed class MviMiddlewarePipeline<TState, TIntent>
         _handler = handler;
         if (_middlewares.Any(static item => item is null)) throw new ArgumentException("中间件不能包含 null。", nameof(middlewares));
     }
-    internal async ValueTask<MviExecutionResult> InvokeAsync(TIntent intent, IIntentContext<TState> context, CancellationToken token, Failures failures)
+    internal async ValueTask<MviExecutionResult> InvokeAsync(TIntent intent, MviStore<TState, TIntent>.Context context, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (_middlewares.Length == 0)
         {
-            await _handler.HandleAsync(intent, context, token).ConfigureAwait(false);
+            await InvokeHandlerAsync(intent, context, token).ConfigureAwait(false);
             return MviExecutionResult.Completed;
         }
-        var scope = new MiddlewareContext(context, failures);
+        var scope = new MiddlewareContext(context);
         await InvokeMiddlewareAsync(0, intent, scope, token).ConfigureAwait(false);
         if (scope.HandlerStarted) return MviExecutionResult.Completed;
         token.ThrowIfCancellationRequested();
@@ -38,11 +39,24 @@ internal sealed class MviMiddlewarePipeline<TState, TIntent>
         internal List<Exception>? Secondary;
     }
 
-    private sealed class MiddlewareContext(IIntentContext<TState> context, Failures failures) : IMviMiddlewareContext<TState>
+    private ValueTask InvokeHandlerAsync(TIntent intent, MviStore<TState, TIntent>.Context context, CancellationToken token)
     {
-        internal Failures Errors => failures;
-        public TState State => context.State;
-        internal IIntentContext<TState> HandlerContext => context;
+        Task completion = Task.CompletedTask;
+        try
+        {
+            var operation = _handler.HandleAsync(intent, context, token);
+            if (operation.IsCompleted) return operation;
+            completion = operation.AsTask();
+            return new ValueTask(completion);
+        }
+        finally { context.TrackHandler(completion); }
+    }
+
+    private sealed class MiddlewareContext(MviStore<TState, TIntent>.Context context) : IMviMiddlewareContext<TState>
+    {
+        internal Failures Errors => context.Failures;
+        public TState State => context.MiddlewareState;
+        internal MviStore<TState, TIntent>.Context HandlerContext => context;
         internal bool HandlerStarted { get; set; }
     }
     private ValueTask InvokeAtAsync(int index, TIntent intent, MiddlewareContext context, CancellationToken token)
@@ -51,7 +65,7 @@ internal sealed class MviMiddlewarePipeline<TState, TIntent>
         if (index == _middlewares.Length)
         {
             context.HandlerStarted = true;
-            return _handler.HandleAsync(intent, context.HandlerContext, token);
+            return InvokeHandlerAsync(intent, context.HandlerContext, token);
         }
         return InvokeMiddlewareAsync(index, intent, context, token);
     }

@@ -5,6 +5,30 @@ namespace MiKiNuo.Mvi.Tests;
 /// <summary>多生成器协作必须得到可编译且行为正确的单一对象图。</summary>
 public sealed class GeneratedFeatureTests
 {
+    /// <summary>可选参数重载不能改变已选定的输入构造函数。</summary>
+    [Test] public async Task ExplicitInputsUseSelectedConstructorAsync()
+    {
+        string source = FeatureSource.Replace("record TestIntent(string Text, string Password) : IMviIntent;", """
+            record TestIntent(string Text, string Password, bool Exact = true) : IMviIntent
+            {
+                public TestIntent(object text, string password) : this("selected", password, false) { }
+            }
+            """) + """
+            public static class InstanceProbe
+            {
+                public static async Task<bool> Run()
+                {
+                    var container = new MviGeneratorTestAssembly.Composition.GeneratedMviContainer();
+                    await using var instance = await container.CreateTestComponentAsync();
+                    instance.ViewModel.Text = "other";
+                    await instance.ViewModel.SubmitCommand.ExecuteAsync(null);
+                    return instance.ViewModel.State.Text == "selected:";
+                }
+            }
+            """;
+        await Assert.That(await GeneratorTestHost.ProbeFrameworkAsync(source)).IsTrue();
+    }
+
     /// <summary>默认及自定义构造均返回已就绪绑定。</summary>
     [Test]
     [Arguments("")]
