@@ -20,7 +20,7 @@ public sealed partial class AppShellView : MviAvaloniaView<AppShellViewModel>
     protected override void OnBind(AppShellViewModel viewModel, MviDisposableBag bindings)
     {
         ArgumentNullException.ThrowIfNull(bindings);
-        bindings.Add(this.Bind(ContentProperty, new global::Avalonia.Data.Binding("State.CurrentPage")
+        bindings.Add(Bind(ContentProperty, new global::Avalonia.Data.Binding("State.CurrentPage")
         {
             Converter = new FuncValueConverter<ShellPage, Control>(page => page switch
             {
