@@ -26,8 +26,11 @@ public sealed class ViewModelBindingTests
         int changes = 0;
         model.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(model.Label)) changes++; };
         model.Label = "first";
+        model.Label = "first";
         model.Label = "second";
+        model.Label = "first";
         ui.Drain();
+        await Assert.That(string.Join(",", delayed.Values)).IsEqualTo("first,second,first");
         await Assert.That(changes).IsEqualTo(1);
         await Assert.That(model.Label).IsEqualTo(store.CurrentState.Label);
     }

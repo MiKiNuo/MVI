@@ -21,8 +21,15 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
     private readonly MviDisposableBag _resources = new();
     private readonly List<MviCommandBase> _commands = [];
     private readonly List<string?> _notifications = [];
-    private Dictionary<string, long>? _pendingEdits;
-    private long _editVersion;
+    private Dictionary<string, PendingEdit>? _pendingEdits;
+    private class PendingEdit(Action<TState> restore)
+    {
+        internal Action<TState> Restore { get; } = restore;
+    }
+    private sealed class PendingEdit<TValue>(TValue value, Action<TState> restore) : PendingEdit(restore)
+    {
+        internal TValue Value { get; } = value;
+    }
     private int _disposed;
     private bool _initialized;
     private bool _bindingsReady;
@@ -161,8 +168,7 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
         }
         finally
         {
-            string?[] pending = _notifications.ToArray(); _notifications.Clear();
-            foreach (string? name in pending) RaisePropertyChanged(name);
+            FlushPropertyChanges();
             _applying = false;
             foreach (MviCommandBase command in _commands) command.NotifyCanExecuteChanged();
         }
@@ -189,51 +195,75 @@ public abstract class MviViewModelBase<TState, TIntent> : MviComponent, INotifyP
         }
         return true;
     }
+    private void FlushPropertyChanges()
+    {
+        string?[] pending = _notifications.ToArray();
+        _notifications.Clear();
+        foreach (string? name in pending) RaisePropertyChanged(name);
+    }
     private void RaisePropertyChanged(string? name)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         try { PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name)); }
         catch (Exception error) { Target.Report(error, "Binding"); }
     }
+    /// <summary>以该属性最近的编辑值去重，只有最新编辑可以恢复投影。</summary>
+    /// <typeparam name="TValue">投影属性类型。</typeparam>
+    /// <param name="value">控件提交的值。</param>
+    /// <param name="committed">当前投影值。</param>
+    /// <param name="createIntent">用本次编辑构造意图。</param>
+    /// <param name="restore">从当前状态恢复属性。</param>
+    /// <param name="propertyName">投影属性名称。</param>
+    protected void ProposeStateChange<TValue>(TValue value, TValue committed, Func<TValue, TIntent> createIntent,
+        Action<TState> restore, [CallerMemberName] string propertyName = "")
+    {
+        ArgumentNullException.ThrowIfNull(createIntent);
+        ArgumentNullException.ThrowIfNull(restore);
+        if (_applying) return;
+        var previous = _pendingEdits?.GetValueOrDefault(propertyName) is PendingEdit<TValue> edit ? edit.Value : committed;
+        if (EqualityComparer<TValue>.Default.Equals(previous, value)) return;
+        DispatchEdit(createIntent(value), propertyName, new PendingEdit<TValue>(value, restore));
+    }
     /// <summary>可写状态投影请求修改：派发意图后把控件恢复为已提交值，不重复派发。</summary>
     /// <param name="intent">请求修改的意图。</param>
     /// <param name="propertyName">需要恢复显示的投影属性名称。</param>
     /// <param name="restore">按已提交状态恢复该投影属性的动作。</param>
     protected void ProposeStateChange(TIntent intent, string propertyName, Action<TState> restore)
+        => DispatchEdit(intent, propertyName, new PendingEdit(restore));
+
+    private void DispatchEdit(TIntent intent, string propertyName, PendingEdit edit)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        long version = ++_editVersion;
-        (_pendingEdits ??= [])[propertyName] = version;
+        (_pendingEdits ??= [])[propertyName] = edit;
         var dispatch = DispatchIntentAsync(intent);
         if (dispatch.IsCompletedSuccessfully)
         {
             dispatch.GetAwaiter().GetResult();
-            RestoreProjection(propertyName, version, restore);
+            RestoreProjection(propertyName, edit);
             return;
         }
-        _ = RestoreAfterDispatchAsync(dispatch, propertyName, version, restore);
+        _ = RestoreAfterDispatchAsync(dispatch, propertyName, edit);
     }
-    private async Task RestoreAfterDispatchAsync(ValueTask<MviExecutionResult> dispatch, string propertyName, long version, Action<TState> restore)
+    private async Task RestoreAfterDispatchAsync(ValueTask<MviExecutionResult> dispatch, string propertyName, PendingEdit edit)
     {
         try { await dispatch.ConfigureAwait(false); }
         catch (Exception error) { if (Target.Stream is null) Target.Report(error, "Binding"); }
-        RestoreProjection(propertyName, version, restore);
+        RestoreProjection(propertyName, edit);
     }
-    private void RestoreProjection(string propertyName, long version, Action<TState> restore) => UiDispatcher.Post(() =>
+    private void RestoreProjection(string propertyName, PendingEdit edit) => UiDispatcher.Post(() =>
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         // 回执排进 UI 队列后，用户仍可能再次编辑同一属性。
-        if (!_pendingEdits!.TryGetValue(propertyName, out long current) || current != version) return;
+        if (!_pendingEdits!.TryGetValue(propertyName, out var current) || !ReferenceEquals(current, edit)) return;
         _pendingEdits.Remove(propertyName);
         // 恢复与通知期间抑制控件回声，避免恢复通知引发再次派发。
         _applying = true;
         try
         {
-            restore(_state);
-            string?[] pending = _notifications.ToArray(); _notifications.Clear();
+            edit.Restore(_state);
             // 即使已提交值未变化也通知，让控件放弃被拒绝的编辑。
-            if (!pending.Contains(propertyName)) pending = [.. pending, propertyName];
-            foreach (string? name in pending) RaisePropertyChanged(name);
+            if (!_notifications.Contains(propertyName)) _notifications.Add(propertyName);
+            FlushPropertyChanges();
             foreach (MviCommandBase command in _commands) command.NotifyCanExecuteChanged();
         }
         finally { _applying = false; }

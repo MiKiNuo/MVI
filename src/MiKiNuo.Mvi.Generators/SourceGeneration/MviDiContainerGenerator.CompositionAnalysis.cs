@@ -144,17 +144,13 @@ public sealed partial class MviDiContainerGenerator
                     continue;
                 }
 
-                foreach (var method in dispatcherSymbol.GetMembers().OfType<IMethodSymbol>())
+                foreach (var (message, response) in MviMethodDispatch.Routes(dispatcherSymbol, compilation))
                 {
-                    if (!method.GetAttributes().Any(MviMethodDispatch.IsDirectRoute)) continue;
-                    foreach (var message in method.Parameters.Select(parameter => parameter.Type).OfType<INamedTypeSymbol>())
-                    {
-                        if (MviMethodDispatch.RequestResponse(message) is ITypeSymbol response)
-                            routeHandlers.Add(new RouteHandlerCandidate(message, response, member));
-                        else if (MviMethodDispatch.IsNotification(message))
-                            subscriptions.Add(new Models.CompositionSubscriptionInfo(
-                                message.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat), member));
-                    }
+                    if (response is not null)
+                        routeHandlers.Add(new RouteHandlerCandidate(message, response, member));
+                    else
+                        subscriptions.Add(new Models.CompositionSubscriptionInfo(
+                            message.ToDisplayString(GeneratorSyntaxHelpers.FullyQualifiedNullableFormat), member));
                 }
                 if (requestInterface is not null)
                 {

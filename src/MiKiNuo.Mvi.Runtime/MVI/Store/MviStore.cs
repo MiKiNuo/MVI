@@ -26,11 +26,9 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     private readonly Subject<Effect> _effects = new();
     private long _sequence;
     private sealed record Effect(long Sequence, object Value, Type Intent);
-    private readonly int _notificationCapacity;
-    private int _waiting;
+    private readonly MviExecutionCapacity _capacity;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly SemaphoreSlim _executionSlots;
     private readonly IIntentHandler<TIntent, TState> _handler;
     private readonly HashSet<object> _busy = new();
     internal event Action<object>? DropChanged;
@@ -41,8 +39,6 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
     }
     internal bool IsBusy(object key) { lock (_gate) return _busy.Contains(key); }
     private readonly Dictionary<object, Context> _latest = new();
-    private readonly Dictionary<object, LinkedList<TaskCompletionSource>> _queues = new();
-    private readonly int _sequentialCapacity;
     private TState _current;
     private int _active;
     private bool _stopping;
@@ -73,23 +69,21 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(notificationCapacity);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxConcurrentIntents);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sequentialCapacity);
-        _sequentialCapacity = sequentialCapacity;
         Target = new(errorStream, componentType, instanceId);
         _current = initialState;
         _reducer = reducer;
         _handler = handler;
-        _executionSlots = new(maxConcurrentIntents, maxConcurrentIntents);
+        _capacity = new(_gate, maxConcurrentIntents, notificationCapacity, sequentialCapacity);
         _pipeline = new(middlewares, handler);
         _states = new(initialState);
         _stateStream = _states.AsObservable();
-        _notificationCapacity = notificationCapacity;
         try
         {
             if (handler is IMviIntentSinkAttachable<TIntent> attachable) attachable.Attach(this);
         }
         catch
         {
-            _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
+            _states.Dispose(); _lifetime.Dispose(); _capacity.Dispose();
             throw;
         }
     }
@@ -125,26 +119,11 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         {
             ObjectDisposedException.ThrowIf(_stopping, this);
             if (policy == MviConcurrency.Drop && _busy.Contains(key)) return new(MviExecutionResult.Dropped);
-            bool queued = policy == MviConcurrency.Sequential && _queues.ContainsKey(key);
-            if (queued && _queues[key].Count > _sequentialCapacity) throw new MviCapacityExceededException();
-            bool waiting = queued || !_executionSlots.Wait(0, cancellationToken);
-            if (waiting && notification && _waiting >= _notificationCapacity) throw new MviCapacityExceededException();
-            if (waiting && !queued && !notification) throw new MviCapacityExceededException();
-            if (policy == MviConcurrency.Drop) _busy.Add(key);
+            var reservation = _capacity.Reserve(key, policy, notification, cancellationToken);
             context ??= new(this, intent.GetType());
+            context.Reservation = reservation;
             context.Notification = notification;
-            if (waiting && notification)
-            {
-                _waiting++;
-                context.Waiting = true;
-                if (!queued) context.Slot = _executionSlots.WaitAsync();
-            }
-            if (policy == MviConcurrency.Sequential)
-            {
-                if (!queued) _queues[key] = new();
-                context.Turn = _queues[key].AddLast(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
-                if (!queued) context.Turn.Value.SetResult();
-            }
+            if (policy == MviConcurrency.Drop) _busy.Add(key);
             if (policy == MviConcurrency.Latest)
             {
                 context.Source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
@@ -170,14 +149,13 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         using var scope = Target.Begin();
         try
         {
-            if (context.Slot is { } slot) await slot.ConfigureAwait(false);
+            if (context.Reservation.Slot is { } slot) await slot.ConfigureAwait(false);
             admitted?.Invoke();
             if (policy == MviConcurrency.Drop) DropChanged?.Invoke(key);
             using CancellationTokenSource? linked = context.Source is null && caller.CanBeCanceled
                 ? CancellationTokenSource.CreateLinkedTokenSource(caller, _lifetime.Token) : null;
             CancellationToken token = context.Source?.Token ?? linked?.Token ?? _lifetime.Token;
-            if (context.Turn is { } turn) await turn.Value.Task.WaitAsync(token).ConfigureAwait(false);
-            if (context.Waiting) lock (_gate) _waiting--;
+            await _capacity.WaitForTurnAsync(context.Reservation, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return await _pipeline.InvokeAsync(intent, context, token).ConfigureAwait(false);
         }
@@ -193,19 +171,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
                 context.DispatchClosed = true;
                 if (context.Source is not null && context.Replacement is null) _latest.Remove(key);
                 if (policy == MviConcurrency.Drop) _busy.Remove(key);
-                if (context.Turn is { } node)
-                {
-                    var queue = _queues[key];
-                    bool running = node == queue.First;
-                    queue.Remove(node);
-                    if (queue.First is null)
-                    {
-                        _queues.Remove(key);
-                        _executionSlots.Release();
-                    }
-                    else if (running) queue.First.Value.SetResult();
-                }
-                else _executionSlots.Release();
+                _capacity.Release(key, context.Reservation);
             }
             if (policy == MviConcurrency.Drop) DropChanged?.Invoke(key);
             if (context.Replacement is { } cancellation)
@@ -333,7 +299,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         try { await _cancellation!.ConfigureAwait(false); }
         catch (Exception exception) { ReportError(exception); }
         await _drained.Task.ConfigureAwait(false);
-        _effects.Dispose(); _states.Dispose(); _lifetime.Dispose(); _executionSlots.Dispose();
+        _effects.Dispose(); _states.Dispose(); _lifetime.Dispose(); _capacity.Dispose();
     }
     internal sealed class RequestContext<TResponse>(MviStore<TState, TIntent> owner, Type intentType) : Context(owner, intentType)
     {
@@ -373,9 +339,7 @@ public sealed class MviStore<TState, TIntent> : IMviStore<TState, TIntent>, IDis
         internal CancellationTokenSource? Source;
         internal Task? Replacement;
         internal bool Notification;
-        internal bool Waiting;
-        internal Task? Slot;
-        internal LinkedListNode<TaskCompletionSource>? Turn;
+        internal MviExecutionCapacity.Reservation Reservation;
         public TState State { get { lock (owner._gate) { if (HandlerClosed) throw new InvalidOperationException("Handler 已结束。"); return owner._current; } } }
         public void Reduce(IMviMutation<TState> mutation) => owner.Commit(this, null, mutation);
         public void Emit(object effect)

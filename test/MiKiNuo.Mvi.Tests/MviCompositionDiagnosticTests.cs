@@ -334,6 +334,20 @@ public sealed class MviCompositionDiagnosticTests
         await AssertDiagnosticAsync(BuildSource(BaseHandler, Composition, extra), "MVI0029");
     }
 
+    /// <summary>分发和装配都必须拒绝同时声明请求与通知的消息。</summary>
+    [Test]
+    public async Task RequestCannotAlsoBeNotificationAsync()
+    {
+        string handler = AddHandlerMethod("[MviRouteHandler] private static void Route(DemoRequest request) { }");
+        string source = BuildSource(handler, Composition).Replace(
+            "DemoRequest : IMviRequest<DemoResponse>",
+            "DemoRequest : DemoIntent, IMviRequest<DemoResponse>, IMviNotification");
+        var (result, errors) = GeneratorTestHost.CompileFramework(source);
+        await Assert.That(errors.Any(error => error.Id == "MVI0201" && error.GetMessage().Contains("请求和通知"))).IsTrue();
+        await Assert.That(result.GeneratedTrees.Any(tree => tree.ToString().Contains("scope.Register<") ||
+            tree.ToString().Contains("scope.Subscribe<"))).IsFalse();
+    }
+
     /// <summary>路由处理器签名非法时报告 MVI0201。</summary>
     [Test]
     public async Task InvalidRouteHandlerSignature_Report_MVI0201_Async()

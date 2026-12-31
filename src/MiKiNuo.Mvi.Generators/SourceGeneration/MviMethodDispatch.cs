@@ -52,8 +52,6 @@ internal static class MviMethodDispatch
         ITypeSymbol input = intent ? parent.TypeArguments[1] : compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Abstractions.MVI.Mutation.IMviMutation`1")!.Construct(state);
         INamedTypeSymbol? contextDefinition = compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Runtime.MVI.Intent.IIntentContext`1");
         INamedTypeSymbol? tokenType = compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
-        INamedTypeSymbol? taskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
-        INamedTypeSymbol? valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask");
         string attrName = intent ? "MiKiNuo.Mvi.Abstractions.MVI.Intent.MviHandleAttribute" : "MiKiNuo.Mvi.Abstractions.MVI.Reducer.MviReduceAttribute";
         string messageName = intent ? "Intent" : "Mutation";
         // 分发类型必须具体：抽象基类或接口参数会生成兜底分支，掩盖未注册的输入。
@@ -70,7 +68,8 @@ internal static class MviMethodDispatch
         int marked = 0;
         foreach (IMethodSymbol method in type.GetMembers().OfType<IMethodSymbol>())
         {
-            var attribute = method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attrName || intent && IsDirectRoute(a));
+            var route = intent ? method.GetAttributes().FirstOrDefault(IsDirectRoute) : null;
+            var attribute = route ?? method.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attrName);
             if (attribute is null) continue;
             int policy = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Concurrency").Value.Value as int? ?? 0;
             string? group = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Group").Value.Value as string;
@@ -130,22 +129,9 @@ internal static class MviMethodDispatch
             ReturnKind kind = ReturnKind.ValueTask;
             if (intent)
             {
-                ITypeSymbol returned = method.ReturnType;
-                if (IsDirectRoute(attribute) && !IsNotification(message))
-                {
-                    var response = RequestResponse(message);
-                    if (response is null || !SymbolEqualityComparer.Default.Equals(returned, compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1")?.Construct(response)))
-                    { Error(method, "请求方法必须接收具体请求并返回对应的 ValueTask<TResponse>。"); valid = false; }
-                    kind = ReturnKind.Response;
-                }
-                else if (returned.SpecialType == SpecialType.System_Void)
-                {
-                    if (method.IsAsync) { Error(method, "async void 无法让框架等待操作结束；请返回 Task 或 ValueTask。"); valid = false; }
-                    kind = ReturnKind.Void;
-                }
-                else if (SymbolEqualityComparer.Default.Equals(returned, taskType)) kind = ReturnKind.Task;
-                else if (SymbolEqualityComparer.Default.Equals(returned, valueTaskType)) kind = ReturnKind.ValueTask;
-                else { Error(method, "Handle 方法只能返回 void、Task 或 ValueTask。"); valid = false; }
+                var result = AnalyzeReturn(method, compilation, route is not null, out _, out string? error);
+                if (error is not null) { Error(method, error); continue; }
+                kind = result;
             }
             else
             {
@@ -204,14 +190,77 @@ internal static class MviMethodDispatch
         return new Result(hint, b.ToString(), errors);
     }
     private static int Depth(INamedTypeSymbol type) { int depth = 0; for (var c = type.BaseType; c is not null; c = c.BaseType) depth++; return depth; }
-    internal static bool IsDirectRoute(AttributeData attribute) =>
+    private static bool IsDirectRoute(AttributeData attribute) =>
         attribute.AttributeClass?.ToDisplayString() == "MiKiNuo.Mvi.Abstractions.MVI.Mediator.MviRouteHandlerAttribute";
 
-    internal static ITypeSymbol? RequestResponse(INamedTypeSymbol? message) => message?.AllInterfaces.FirstOrDefault(contract =>
-        contract.OriginalDefinition.ToDisplayString() == "MiKiNuo.Mvi.Abstractions.MVI.Mediator.IMviRequest<TResponse>")?.TypeArguments[0];
+    internal static IEnumerable<(INamedTypeSymbol Message, ITypeSymbol? Response)> Routes(INamedTypeSymbol handler, Compilation compilation)
+    {
+        foreach (var method in handler.GetMembers().OfType<IMethodSymbol>())
+        {
+            if (!method.GetAttributes().Any(IsDirectRoute) || method.IsGenericMethod || method.IsAbstract) continue;
+            AnalyzeReturn(method, compilation, true, out var route, out _);
+            if (route.HasValue) yield return route.Value;
+        }
+    }
 
-    internal static bool IsNotification(INamedTypeSymbol? message) => message?.AllInterfaces.Any(contract =>
-        contract.ToDisplayString() == "MiKiNuo.Mvi.Abstractions.MVI.Mediator.IMviNotification") == true;
+    private static ReturnKind AnalyzeReturn(IMethodSymbol method, Compilation compilation, bool directRoute,
+        out (INamedTypeSymbol Message, ITypeSymbol? Response)? route, out string? error)
+    {
+        route = null;
+        error = null;
+        INamedTypeSymbol? message = null;
+        ITypeSymbol? response = null;
+        if (directRoute)
+        {
+            var request = compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Abstractions.MVI.Mediator.IMviRequest`1");
+            var notification = compilation.GetTypeByMetadataName("MiKiNuo.Mvi.Abstractions.MVI.Mediator.IMviNotification");
+            foreach (var parameter in method.Parameters)
+            {
+                if (parameter.Type is not INamedTypeSymbol type || type.IsAbstract) continue;
+                foreach (var contract in type.AllInterfaces)
+                {
+                    bool isRequest = SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, request);
+                    if (!isRequest && !SymbolEqualityComparer.Default.Equals(contract, notification)) continue;
+                    if (message is not null)
+                    {
+                        error = "路由只能声明一个消息契约，不能同时处理请求和通知或多个响应类型。";
+                        return default;
+                    }
+                    message = type;
+                    if (isRequest) response = contract.TypeArguments[0];
+                }
+            }
+            if (message is null)
+            {
+                error = "路由方法必须接收一个具体的请求或通知。";
+                return default;
+            }
+        }
+
+        ReturnKind kind;
+        if (response is not null)
+        {
+            var expected = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1")?.Construct(response);
+            if (!SymbolEqualityComparer.Default.Equals(method.ReturnType, expected))
+                error = "请求方法必须接收具体请求并返回对应的 ValueTask<TResponse>。";
+            kind = ReturnKind.Response;
+        }
+        else if (method.ReturnsVoid)
+        {
+            if (method.IsAsync) error = "async void 无法让框架等待操作结束；请返回 Task 或 ValueTask。";
+            kind = ReturnKind.Void;
+        }
+        else if (SymbolEqualityComparer.Default.Equals(method.ReturnType, compilation.GetTypeByMetadataName("System.Threading.Tasks.Task")))
+            kind = ReturnKind.Task;
+        else
+        {
+            if (!SymbolEqualityComparer.Default.Equals(method.ReturnType, compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask")))
+                error = "Handle 方法只能返回 void、Task 或 ValueTask。";
+            kind = ReturnKind.ValueTask;
+        }
+        if (message is not null && error is null) route = (message, response);
+        return kind;
+    }
 
     private enum ReturnKind { Void, Task, ValueTask, Response }
     private sealed class Entry(IMethodSymbol method, INamedTypeSymbol input, ReturnKind kind, List<string> arguments, int policy, string? group)

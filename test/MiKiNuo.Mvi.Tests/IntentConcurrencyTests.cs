@@ -193,6 +193,31 @@ public sealed class IntentConcurrencyTests
         await release;
     }
 
+    /// <summary>队中取消只归还排队名额，队首退出后把唯一执行名额交给下一项。</summary>
+    [Test] public async Task SequentialCancellationPreservesExecutionSlotAsync()
+    {
+        await using var store = new MviStore<CounterState, Operation>(new(), new Operations(), new CounterReducer(),
+            maxConcurrentIntents: 1, sequentialCapacity: 2);
+        var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = store.DispatchAsync(new Operation.Add(gate.Task));
+        using var cancel = new CancellationTokenSource();
+        var middle = store.DispatchAsync(new Operation.Quantity("B"), cancel.Token).AsTask();
+        var last = store.DispatchAsync(new Operation.Quantity("C"));
+        var load = new Operation.Load(Task.CompletedTask);
+        try
+        {
+            cancel.Cancel();
+            await TestCheck.ThrowsAsync<OperationCanceledException>(() => middle);
+            await TestCheck.ThrowsAsync<MviCapacityExceededException>(() => store.DispatchAsync(load).AsTask());
+            await Assert.That(last.IsCompleted).IsFalse();
+        }
+        finally { gate.SetResult("A"); }
+        await first;
+        await last;
+        await Assert.That(store.CurrentState.Label).IsEqualTo("AC");
+        await Assert.That(await store.DispatchAsync(load)).IsEqualTo(MviExecutionResult.Completed);
+    }
+
     /// <summary>排队不等于完成，按接纳顺序处理。</summary>
     [Test] public async Task SequentialWaitsForEarlierItemsAsync()
     {
